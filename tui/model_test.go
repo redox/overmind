@@ -359,17 +359,19 @@ func TestLogsFocusRoutesVerticalKeysToViewport(t *testing.T) {
 	for i := range 40 {
 		m.logs.Append(LogEntry{Process: "web", Text: fmt.Sprintf("line %02d", i)})
 	}
-	m.follow[tabAll] = true
+	m.selected = "web"
+	m.follow["web"] = true
 	m.refreshViewport()
 
-	updated, _ := m.Update(tea.KeyPressMsg(tea.Key{Text: "j"}))
+	updated, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
 	m = updated.(Model)
-	if m.selected != "web" {
-		t.Fatalf("process mode j selected %q, want web", m.selected)
+	if !m.logsFocused {
+		t.Fatal("Enter should focus logs")
 	}
-
-	updated, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-	m = updated.(Model)
+	last := len(m.visibleEntries()) - 1
+	if m.cursorLines["web"] != last {
+		t.Fatalf("cursor = %d, want last line %d", m.cursorLines["web"], last)
+	}
 	before := m.viewport.YOffset()
 	updated, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyUp}))
 	m = updated.(Model)
@@ -379,8 +381,11 @@ func TestLogsFocusRoutesVerticalKeysToViewport(t *testing.T) {
 	if m.follow["web"] {
 		t.Fatal("logs mode up should pause follow")
 	}
-	if got := m.viewport.YOffset(); got >= before {
-		t.Fatalf("logs mode up offset = %d, want less than %d", got, before)
+	if got := m.cursorLines["web"]; got != last-1 {
+		t.Fatalf("cursor = %d, want %d", got, last-1)
+	}
+	if got := m.viewport.YOffset(); got != before {
+		t.Fatalf("logs mode up offset = %d, want unchanged %d", got, before)
 	}
 }
 

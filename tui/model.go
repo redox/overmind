@@ -68,6 +68,7 @@ type Model struct {
 	flushPending   bool
 	pendingEvicted map[string]int
 	scrollOffsets  map[string]int
+	cursorLines    map[string]int // index into visibleEntries(); -1 = unset
 	viewportStream string
 
 	connected      bool
@@ -98,6 +99,7 @@ func NewModel(backend Backend, remoteTCP bool) Model {
 		logs:           NewLogBuffer(defaultLogMaxEntries, defaultLogMaxBytes),
 		pendingEvicted: map[string]int{},
 		scrollOffsets:  map[string]int{},
+		cursorLines:    map[string]int{},
 		procIndex:      map[string]int{},
 		viewport:       vp,
 		overlay:        newOverlayState(),
@@ -389,7 +391,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.refreshViewport()
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.FocusLogs):
-		m.logsFocused = true
+		m.focusLogs()
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.BlurLogs):
 		if m.logsFocused {
@@ -410,9 +412,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.refreshViewport()
 			return m, nil
 		}
-		m.follow[m.selected] = false
-		m.viewport.ScrollUp(1)
-		m.scrollOffsets[m.selected] = m.viewport.YOffset()
+		m.moveLogCursor(-1)
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Down):
 		if !m.logsFocused {
@@ -420,11 +420,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.refreshViewport()
 			return m, nil
 		}
-		m.viewport.ScrollDown(1)
-		if m.viewport.AtBottom() {
-			m.follow[m.selected] = true
-		}
-		m.scrollOffsets[m.selected] = m.viewport.YOffset()
+		m.moveLogCursor(1)
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Left):
 		if m.logsFocused && !m.softWrap {
@@ -437,11 +433,19 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.PageUp):
+		if m.logsFocused {
+			m.moveLogCursor(-max(1, m.viewport.Height()/2))
+			return m, nil
+		}
 		m.follow[m.selected] = false
 		m.viewport.ScrollUp(m.viewport.Height() / 2)
 		m.scrollOffsets[m.selected] = m.viewport.YOffset()
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.PageDown):
+		if m.logsFocused {
+			m.moveLogCursor(max(1, m.viewport.Height()/2))
+			return m, nil
+		}
 		m.viewport.ScrollDown(m.viewport.Height() / 2)
 		if m.viewport.AtBottom() {
 			m.follow[m.selected] = true
@@ -449,11 +453,19 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.scrollOffsets[m.selected] = m.viewport.YOffset()
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Home):
+		if m.logsFocused {
+			m.moveLogCursorTo(0)
+			return m, nil
+		}
 		m.follow[m.selected] = false
 		m.viewport.GotoTop()
 		m.scrollOffsets[m.selected] = m.viewport.YOffset()
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.End):
+		if m.logsFocused {
+			m.moveLogCursorTo(-1)
+			return m, nil
+		}
 		m.follow[m.selected] = true
 		m.unread[m.selected] = 0
 		m.viewport.GotoBottom()
@@ -493,6 +505,15 @@ func (m Model) handleMouseWheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 	}
 
 	const wheelDelta = 3
+	if m.logsFocused {
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			m.moveLogCursor(-wheelDelta)
+		case tea.MouseWheelDown:
+			m.moveLogCursor(wheelDelta)
+		}
+		return m, nil
+	}
 	switch msg.Button {
 	case tea.MouseWheelUp:
 		m.follow[m.selected] = false
@@ -513,7 +534,7 @@ func (m Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 
 	if m.width >= wideLayoutBreakpoint {
 		if msg.X >= processListWidth+1 {
-			m.logsFocused = true
+			m.focusLogs()
 			return m, nil
 		}
 		if msg.X < 0 || msg.X >= processListWidth {
@@ -543,7 +564,7 @@ func (m Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	}
 
 	if msg.Y > 1 {
-		m.logsFocused = true
+		m.focusLogs()
 		return m, nil
 	}
 	if msg.Y != 1 || msg.X < 0 {
@@ -666,17 +687,89 @@ func (m *Model) refreshViewport() {
 		if m.showTimestamps && !entry.Timestamp.IsZero() {
 			lines[len(lines)-1] = entry.Timestamp.Format("15:04:05.000") + " " + lines[len(lines)-1]
 		}
+		lines[len(lines)-1] = m.highlightCurrentLine(t, lines[len(lines)-1], lineIndex)
 		lines[len(lines)-1] = m.highlightSearchLine(t, lines[len(lines)-1], lineIndex)
 	}
 	m.viewport.SetContentLines(lines)
 	if m.follow[m.selected] {
 		m.viewport.GotoBottom()
+		if len(entries) > 0 {
+			m.cursorLines[m.selected] = len(entries) - 1
+		}
 	} else {
 		m.viewport.SetYOffset(max(0, offset-m.pendingEvicted[m.selected]))
+		m.clampLogCursor(len(entries))
+		if m.logsFocused && len(entries) > 0 {
+			idx := m.cursorLines[m.selected]
+			m.viewport.EnsureVisible(idx, 0, m.viewport.Width())
+		}
 	}
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
 	m.viewportStream = m.selected
 	delete(m.pendingEvicted, m.selected)
+}
+
+func (m *Model) focusLogs() {
+	m.logsFocused = true
+	m.ensureLogCursor()
+	m.refreshViewport()
+}
+
+func (m *Model) ensureLogCursor() {
+	entries := m.visibleEntries()
+	if len(entries) == 0 {
+		m.cursorLines[m.selected] = -1
+		return
+	}
+	if m.cursorLines[m.selected] < 0 {
+		m.cursorLines[m.selected] = len(entries) - 1
+	}
+}
+
+func (m *Model) clampLogCursor(entryCount int) {
+	if entryCount == 0 {
+		m.cursorLines[m.selected] = -1
+		return
+	}
+	idx := m.cursorLines[m.selected]
+	if idx < 0 {
+		idx = entryCount - 1
+	}
+	if idx >= entryCount {
+		idx = entryCount - 1
+	}
+	m.cursorLines[m.selected] = idx
+}
+
+func (m *Model) moveLogCursor(delta int) {
+	entries := m.visibleEntries()
+	if len(entries) == 0 {
+		return
+	}
+	m.ensureLogCursor()
+	idx := m.cursorLines[m.selected] + delta
+	idx = max(0, min(idx, len(entries)-1))
+	m.cursorLines[m.selected] = idx
+	m.follow[m.selected] = idx == len(entries)-1
+	m.refreshViewport()
+	m.viewport.EnsureVisible(idx, 0, m.viewport.Width())
+	m.scrollOffsets[m.selected] = m.viewport.YOffset()
+}
+
+func (m *Model) moveLogCursorTo(index int) {
+	entries := m.visibleEntries()
+	if len(entries) == 0 {
+		return
+	}
+	if index < 0 {
+		index = len(entries) - 1
+	}
+	index = max(0, min(index, len(entries)-1))
+	m.cursorLines[m.selected] = index
+	m.follow[m.selected] = index == len(entries)-1
+	m.refreshViewport()
+	m.viewport.EnsureVisible(index, 0, m.viewport.Width())
+	m.scrollOffsets[m.selected] = m.viewport.YOffset()
 }
 
 func (m *Model) setStatus(s string) {

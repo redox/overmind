@@ -191,7 +191,7 @@ func (m Model) renderStatusBar(t theme) string {
 func (m Model) renderContextFooter(t theme) string {
 	navigation := "j/k/↑↓ move process focus · Enter logs"
 	if m.logsFocused {
-		navigation = "j/k/↑↓ scroll · ←→/h l pan · Esc processes"
+		navigation = "j/k/↑↓ move line · ←→/h l pan · Esc processes"
 	}
 
 	var footer string
@@ -206,7 +206,7 @@ func (m Model) renderContextFooter(t theme) string {
 func (m Model) renderHelpText() string {
 	navigation := "move process focus (Enter focuses logs)"
 	if m.logsFocused {
-		navigation = "scroll logs (Esc returns to processes)"
+		navigation = "move log line (Esc returns to processes)"
 	}
 	return fmt.Sprintf(helpText, navigation)
 }

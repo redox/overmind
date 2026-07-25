@@ -49,8 +49,8 @@ func TestNavigationHintsMatchPaneFocus(t *testing.T) {
 		{
 			name:        "logs mode",
 			logsFocused: true,
-			wantHelp:    "↑↓ / j k          scroll logs (Esc returns to processes)",
-			wantFooter:  "j/k/↑↓ scroll · ←→/h l pan · Esc processes",
+			wantHelp:    "↑↓ / j k          move log line (Esc returns to processes)",
+			wantFooter:  "j/k/↑↓ move line · ←→/h l pan · Esc processes",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

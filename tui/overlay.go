@@ -158,9 +158,10 @@ func (m *Model) gotoSearchMatch(index int) {
 	}
 	m.search.current = (index + len(m.search.matches)) % len(m.search.matches)
 	m.follow[m.selected] = false
+	match := m.search.matches[m.search.current]
+	m.cursorLines[m.selected] = match.line
 	m.refreshViewport()
 
-	match := m.search.matches[m.search.current]
 	start, end := m.searchMatchDisplayColumns(match)
 	m.viewport.EnsureVisible(match.line, start, end)
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
@@ -221,6 +222,24 @@ func (m Model) plainEntryLine(entry LogEntry) string {
 		text = entry.Timestamp.Format("15:04:05.000") + " " + text
 	}
 	return text
+}
+
+func (m Model) highlightCurrentLine(t theme, line string, lineIndex int) string {
+	if !m.logsFocused {
+		return line
+	}
+	idx := m.cursorLines[m.selected]
+	if idx < 0 || lineIndex != idx {
+		return line
+	}
+	if t.noColor {
+		return "> " + line
+	}
+	style := t.selected
+	if !m.focused {
+		style = t.selectedBlurred
+	}
+	return style.Render(line)
 }
 
 func (m Model) highlightSearchLine(t theme, line string, lineIndex int) string {
