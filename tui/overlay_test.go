@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -208,55 +209,71 @@ func TestHighlightSearchLinePreservesANSIOutsideMatch(t *testing.T) {
 	}
 }
 
-func TestHighlightCurrentLinePreservesANSISegments(t *testing.T) {
-	m := Model{logsFocused: true, cursorLines: map[string]int{"web": 0}, selected: "web"}
-	line := "\x1b[32mgreen\x1b[0m reset \x1b[31mred\x1b[0m"
+const semanticLoggerLine = "2026-07-24 18:02:38.855937 \x1b[32mD\x1b[0m [97776:4480] \x1b[32mRails\x1b[0m -- sentry -- [Sentry::MetricEventBuffer] Initialized buffer with max_items=1000, flush_interval=5s"
+
+func TestHighlightCurrentLineCoversSemanticLoggerLine(t *testing.T) {
+	m := Model{logsFocused: true, cursorLines: map[string]int{"app": 0}, selected: "app", width: 120, height: 24}
+	m.viewport = viewport.New(viewport.WithWidth(96), viewport.WithHeight(21))
 	got := m.highlightCurrentLine(theme{
 		lineHighlight: lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")),
-	}, line, 0)
+	}, semanticLoggerLine, 0)
 
-	if stripANSI(got) != "green reset red" {
-		t.Fatalf("plain text changed: %q", stripANSI(got))
+	if strings.TrimRight(stripANSI(got), " ") != stripANSI(semanticLoggerLine) {
+		t.Fatalf("plain text changed: got %q want %q", strings.TrimRight(stripANSI(got), " "), stripANSI(semanticLoggerLine))
 	}
-	if !strings.Contains(got, "32;") {
-		t.Fatalf("lost green segment: %q", got)
+	if !strings.Contains(got, "48;") {
+		t.Fatalf("missing highlight background: %q", got)
 	}
-	if !strings.Contains(got, "31;") {
-		t.Fatalf("lost red segment: %q", got)
+	if strings.Contains(got, "\x1b[32m") || strings.Contains(got, "\x1b[0m") {
+		t.Fatalf("line-local ANSI should not leak after highlight: %q", got)
 	}
-
-	bgPrefix := styleBackgroundPrefix(lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")))
-	greenIdx := strings.Index(got, "green")
-	redIdx := strings.Index(got, "red")
-	if greenIdx <= 0 || !strings.Contains(got[:greenIdx], bgPrefix) && !strings.Contains(got[:greenIdx], "48;") {
-		t.Fatalf("green segment missing highlight background: %q", got)
+	dIdx := strings.Index(stripANSI(got), "D")
+	rIdx := strings.Index(stripANSI(got), "Rails")
+	if dIdx <= 0 || rIdx <= 0 {
+		t.Fatalf("missing expected log text: %q", stripANSI(got))
 	}
-	if redIdx <= 0 || !strings.Contains(got[:redIdx], "48;") {
-		t.Fatalf("red segment missing highlight background: %q", got)
-	}
-	resetIdx := strings.Index(got, " reset ")
-	if resetIdx <= 0 || !strings.Contains(got[:resetIdx], "48;") {
-		t.Fatalf("reset segment missing highlight background: %q", got)
+	if !strings.Contains(got[:rIdx], "48;") {
+		t.Fatalf("highlight missing before Rails: %q", got)
 	}
 }
 
-func TestHighlightCurrentLineSemanticLoggerFormat(t *testing.T) {
-	m := Model{logsFocused: true, cursorLines: map[string]int{"app": 0}, selected: "app"}
-	line := "2026-07-25 23:15:20.549756 \x1b[1;32mD\x1b[0m [51067:3760] \x1b[1;34mRails\x1b[0m -- sentry"
-	got := m.highlightCurrentLine(theme{
-		lineHighlight: lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")),
-	}, line, 0)
+func TestSemanticLoggerLineHighlightInView(t *testing.T) {
+	withoutNoColor(t)
+	m := stageTwoModel(120, 24)
+	m.processes = []protocol.ProcessSnapshot{{Name: "app"}}
+	indexProcesses(&m)
+	m.selected = "app"
+	m.logsFocused = true
+	m.cursorLines = map[string]int{"app": 0}
+	m.logs.Append(LogEntry{Process: "app", Text: semanticLoggerLine})
+	m.refreshViewport()
 
-	bgPrefix := styleBackgroundPrefix(lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")))
-	if strings.Count(got, bgPrefix) < 3 {
-		t.Fatalf("expected background on each segment, got %d in %q", strings.Count(got, bgPrefix), got)
+	view := m.viewport.View()
+	if !strings.Contains(view, "48;") {
+		t.Fatalf("viewport missing highlight background: %q", view)
 	}
-	dIdx := strings.Index(got, "D")
-	if dIdx <= 0 || !strings.Contains(got[:dIdx], "48;") {
-		t.Fatalf("D segment missing highlight background: %q", got)
+
+	full := m.View().Content
+	if !strings.Contains(full, "48;") {
+		t.Fatalf("full view missing highlight background: %q", full)
 	}
-	if strings.Contains(got, "\x1b[1;32m\x1b[48;") {
-		t.Fatalf("highlight uses split fg/bg sequences: %q", got)
+
+	contentWidth := 120 - processListWidth - 1
+	rerendered := lipgloss.NewStyle().Width(contentWidth).Height(21).Render(view)
+	dPos := strings.Index(stripANSI(rerendered), "D")
+	if dPos < 0 {
+		t.Fatal("missing D")
+	}
+	window := rerendered[max(0, dPos-40):min(len(rerendered), dPos+40)]
+	if !strings.Contains(window, ";2;") {
+		t.Fatalf("lipgloss width render dropped highlight near D: %q", window)
+	}
+
+	fitted := fitBlock(rerendered, contentWidth, 21)
+	dPos = strings.Index(stripANSI(fitted), "D")
+	window = fitted[max(0, dPos-40):min(len(fitted), dPos+40)]
+	if !strings.Contains(window, ";2;") {
+		t.Fatalf("fitBlock dropped highlight near D: %q", window)
 	}
 }
 
