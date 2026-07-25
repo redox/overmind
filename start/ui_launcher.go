@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"time"
 
-	"github.com/DarthSim/overmind/v2/tui"
+	"github.com/redox/overmind/v2/tui"
 )
 
 const (

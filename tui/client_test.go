@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DarthSim/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/protocol"
 )
 
 func startFakeServer(t *testing.T, handle func(net.Conn)) (network, addr string) {

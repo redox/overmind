@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/DarthSim/overmind/v2/protocol"
-	"github.com/DarthSim/overmind/v2/utils"
+	"github.com/redox/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/utils"
 )
 
 const (

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DarthSim/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/protocol"
 )
 
 func testCommandCenterFixed(t *testing.T) (*commandCenter, *command, string) {

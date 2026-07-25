@@ -1,4 +1,4 @@
-module github.com/DarthSim/overmind/v2
+module github.com/redox/overmind/v2
 
 go 1.25.0
 

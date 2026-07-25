@@ -7,8 +7,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/DarthSim/overmind/v2/protocol"
-	"github.com/DarthSim/overmind/v2/utils"
+	"github.com/redox/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/utils"
 )
 
 const runningCheckInterval = 100 * time.Millisecond

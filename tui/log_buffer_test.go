@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DarthSim/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/protocol"
 )
 
 func TestLogBufferEvictsAtEntryLimit(t *testing.T) {

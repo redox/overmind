@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/DarthSim/overmind/v2/start"
+	"github.com/redox/overmind/v2/start"
 )
 
 func TestUICommandRewritesToDaemonize(t *testing.T) {

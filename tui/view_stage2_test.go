@@ -9,7 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/DarthSim/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/protocol"
 )
 
 func TestWideViewRendersProcessSidebar(t *testing.T) {

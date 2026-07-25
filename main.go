@@ -6,7 +6,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/DarthSim/overmind/v2/start"
+	"github.com/redox/overmind/v2/start"
 	"github.com/Envek/godotenv"
 
 	"github.com/urfave/cli"

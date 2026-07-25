@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DarthSim/overmind/v2/utils"
+	"github.com/redox/overmind/v2/utils"
 )
 
 const (

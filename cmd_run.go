@@ -5,7 +5,7 @@ import (
 	"os/exec"
 	"syscall"
 
-	"github.com/DarthSim/overmind/v2/utils"
+	"github.com/redox/overmind/v2/utils"
 	"github.com/urfave/cli"
 )
 

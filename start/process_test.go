@@ -6,7 +6,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/DarthSim/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/protocol"
 )
 
 func newTestProcess(t *testing.T, hub *eventHub) *process {

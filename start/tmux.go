@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DarthSim/overmind/v2/utils"
+	"github.com/redox/overmind/v2/utils"
 	"golang.org/x/term"
 )
 

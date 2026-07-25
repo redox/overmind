@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/DarthSim/overmind/v2/utils"
+	"github.com/redox/overmind/v2/utils"
 
 	"github.com/urfave/cli"
 )

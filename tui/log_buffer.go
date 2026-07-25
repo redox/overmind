@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DarthSim/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/protocol"
 )
 
 // LogEntryKind identifies the source of a displayed entry.

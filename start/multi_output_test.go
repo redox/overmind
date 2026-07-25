@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/DarthSim/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/protocol"
 )
 
 func TestMultiOutputPublishesLogEvents(t *testing.T) {

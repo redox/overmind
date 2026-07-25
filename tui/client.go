@@ -9,7 +9,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/DarthSim/overmind/v2/protocol"
+	"github.com/redox/overmind/v2/protocol"
 )
 
 const (
