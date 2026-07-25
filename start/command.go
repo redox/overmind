@@ -28,6 +28,7 @@ type command struct {
 	timeout   int
 	tmux      *tmuxClient
 	output    *multiOutput
+	hub       *eventHub
 	cmdCenter *commandCenter
 	doneTrig  chan bool
 	doneWg    sync.WaitGroup
@@ -69,7 +70,9 @@ func newCommand(h *Handler) (*command, error) {
 
 	instanceID := fmt.Sprintf("overmind-%s-%s", session, nanoid)
 
+	c.hub = newEventHub(defaultMaxEvents, defaultMaxBytes)
 	c.output = newMultiOutput(pf.MaxNameLength(), h.ShowTimestamps)
+	c.output.hub = c.hub
 	c.tmux = newTmuxClient(session, instanceID, root, h.TmuxConfigPath, c.output.Offset())
 
 	procNames := utils.SplitAndTrim(h.ProcNames)
@@ -99,6 +102,7 @@ func newCommand(h *Handler) (*command, error) {
 				colors[i%len(colors)],
 				scriptFilePath,
 				c.output,
+				c.hub,
 				(h.AnyCanDie || utils.StringsContain(canDie, e.OrigName)),
 				(utils.StringsContain(autoRestart, e.OrigName) || utils.StringsContain(autoRestart, "all")),
 				e.StopSignal,

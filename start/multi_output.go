@@ -20,6 +20,7 @@ const (
 type multiOutput struct {
 	maxNameLength  int
 	showTimestamps bool
+	hub            *eventHub
 
 	ch   chan *bytes.Buffer
 	done chan struct{}
@@ -111,8 +112,12 @@ func (o *multiOutput) WriteLine(proc *process, p []byte) {
 		name = proc.Name
 		color = proc.Color
 	} else {
-		name = "system"
+		name = systemStream
 		color = 7
+	}
+
+	if o.hub != nil {
+		o.hub.PublishLog(name, string(p))
 	}
 
 	if o.showTimestamps {

@@ -1,29 +1,27 @@
-run:
-  skip-dirs:
-    - .tmp
-    - vendor
+version: "2"
 
 linters:
-  disable-all: true
+  default: none
   enable:
-    # - errcheck
     - gocritic
     - goconst
-    - goimports
-    - gosimple
     - govet
     - ineffassign
     - staticcheck
-    - stylecheck
-    - typecheck
     - unused
-
-linters-settings:
-  govet:
-    # report about shadowed variables
-    check-shadowing: true
-
-issues:
-  exclude-rules:
-    - linters: [stylecheck]
-      text: "ST1005:"
+  settings:
+    goconst:
+      min-len: 3
+      min-occurrences: 5
+    govet:
+      enable:
+        - shadow
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - goconst
+          - govet
+      - linters:
+          - staticcheck
+        text: "ST1005:"

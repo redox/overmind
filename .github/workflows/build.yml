@@ -9,21 +9,18 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        go-version: ["1.18.x", "1.19.x", "1.20.x", "1.21.x"]
+        go-version: ["1.25.x"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
-      - uses: actions/setup-go@v3
+        uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go-version }}
-      - name: Cache mods
-        uses: actions/cache@v3
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ matrix.go-version }}-${{ hashFiles('**/go.sum') }}
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y tmux
       - name: Download mods
         run: go mod download
+      - name: Test
+        run: go test -race ./...
       - name: Build
-        run: go build
+        run: go build ./...

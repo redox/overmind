@@ -60,12 +60,24 @@ func setupStartCmd() cli.Command {
 				cli.IntFlag{Name: "formation-port-step", EnvVar: "OVERMIND_FORMATION_PORT_STEP", Usage: "Specify a step to increase port number for the next instance of a process", Value: 10, Destination: &c.FormationPortStep},
 				cli.StringFlag{Name: "stop-signals, i", EnvVar: "OVERMIND_STOP_SIGNALS", Usage: "Specify a signal that will be sent to each process when Overmind will try to stop them. The value passed in should be in the format process=signal,process=signal. Supported signals are: ABRT, INT, KILL, QUIT, STOP, TERM, USR1, USR2"},
 				cli.BoolFlag{Name: "daemonize, D", EnvVar: "OVERMIND_DAEMONIZE", Usage: "Launch Overmind as a daemon. Use 'overmind echo' to view logs and 'overmind quit' to gracefully quit daemonized instance", Destination: &c.Daemonize},
+				cli.BoolFlag{Name: "ui, u", EnvVar: "OVERMIND_UI", Usage: "Launch with an interactive TUI. Detach with 'd'; reattach with 'overmind ui'", Destination: &c.UI},
 				cli.StringFlag{Name: "tmux-config, F", EnvVar: "OVERMIND_TMUX_CONFIG", Usage: "Specify an alternative tmux config path to be used by Overmind", Destination: &c.TmuxConfigPath},
 				cli.StringFlag{Name: "ignored-processes, x", EnvVar: "OVERMIND_IGNORED_PROCESSES", Usage: "Specify process names to prevent from launching. Useful if you want to run all but one or two processes. Divide names with comma. Takes precedence over the 'processes' flag.", Destination: &c.IgnoredProcNames},
 				cli.StringFlag{Name: "shell, H", EnvVar: "OVERMIND_SHELL", Usage: "Specify shell to run processes with.", Value: "sh", Destination: &c.Shell},
 			},
 			socketFlags(&c.SocketPath, &c.Network)...,
 		),
+	}
+}
+
+func setupUICmd() cli.Command {
+	c := cmdUIHandler{}
+
+	return cli.Command{
+		Name:   "ui",
+		Usage:  "Attach the interactive TUI to a running Overmind instance",
+		Action: c.Run,
+		Flags:  socketFlags(&c.SocketPath, &c.Network),
 	}
 }
 
@@ -190,6 +202,7 @@ func main() {
 
 	app.Commands = []cli.Command{
 		setupStartCmd(),
+		setupUICmd(),
 		setupRestartCmd(),
 		setupStopCmd(),
 		setupConnectCmd(),

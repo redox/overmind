@@ -47,6 +47,7 @@ You may know several Procfile process management tools, but Overmind has some un
 * Overmind can restart specified processes automatically when they die;
 * Overmind uses tmux's control mode to capture process output — so it won't be clipped, delayed, and it won't break colored output;
 * Overmind can read environment variables from a file and use them as parameters so that you can configure Overmind behavior globally and/or per directory.
+* Overmind includes an optional interactive TUI (`start --ui`) so you can browse logs, restart/stop processes, and attach without learning tmux first.
 
 **If a lot of those features seem like overkill for you, especially the tmux integration, you should take a look at Overmind's little sister — [Hivemind](https://github.com/DarthSim/hivemind)!**
 
@@ -90,7 +91,7 @@ You can download the latest release [here](https://github.com/DarthSim/overmind/
 
 ### Build Overmind from source
 
-You need Go 1.21 or later to build the project.
+You need Go 1.25 or later to build the project.
 
 ```bash
 $ go install github.com/DarthSim/overmind/v2@latest
@@ -125,6 +126,33 @@ You can also use the short alias:
 ```bash
 $ overmind s
 ```
+
+#### Interactive TUI
+
+If you want a keyboard-driven UI instead of the classic multiplexed log stream, start with `--ui`:
+
+```bash
+$ overmind start --ui
+$ OVERMIND_UI=1 overmind start
+```
+
+This starts Overmind in the background and opens an interactive view:
+
+* **All** tab shows every process’s output; Tab / Shift-Tab cycles process tabs
+* `p` opens a searchable process switcher
+* Scroll with ↑↓ / `j` `k` / PgUp/PgDn (scrolling pauses follow); `f` resumes tail-follow
+* `r` restarts and `s` stops the selected process (disabled on the All tab)
+* `Enter` attaches to the process via tmux (not available when controlling a remote TCP master)
+* `d` detaches the UI but keeps the stack running; reattach with `overmind ui`
+* `q` / Ctrl-C asks for confirmation, then gracefully quits the whole stack
+* `?` shows the full key help
+
+```bash
+$ overmind ui                 # reattach after detach
+$ overmind ui -s ./other.sock # custom socket
+```
+
+`--ui` cannot be combined with `--daemonize` (UI mode already backgrounds the master). The classic `overmind start` workflow is unchanged.
 
 #### Specifying a Procfile
 

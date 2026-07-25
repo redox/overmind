@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DarthSim/overmind/v2/utils"
@@ -37,7 +38,7 @@ type tmuxClient struct {
 
 	configPath string
 
-	shutdown bool
+	shutdown atomic.Bool
 
 	outputOffset int
 
@@ -153,7 +154,7 @@ func (t *tmuxClient) listen() {
 func (t *tmuxClient) observe() {
 	t.cmd.Process.Wait()
 
-	if t.shutdown {
+	if t.shutdown.Load() {
 		return
 	}
 
@@ -169,11 +170,12 @@ func (t *tmuxClient) mapProcess(pane, name, pid string) {
 		}
 
 		t.processesByPane[pane] = p
-		p.paneID = pane // save the tmux paneID in the process
 
-		if ipid, err := strconv.Atoi(pid); err == nil {
-			p.pid = ipid
+		ipid, err := strconv.Atoi(pid)
+		if err != nil {
+			ipid = 0
 		}
+		p.Bind(pane, ipid)
 
 		break
 	}
@@ -220,7 +222,7 @@ func (t *tmuxClient) ExitCode() (status int) {
 }
 
 func (t *tmuxClient) Shutdown() {
-	t.shutdown = true
+	t.shutdown.Store(true)
 
 	t.sendCmd("kill-session")
 

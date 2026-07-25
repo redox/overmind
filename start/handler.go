@@ -48,6 +48,7 @@ type Handler struct {
 	Daemonize          bool
 	TmuxConfigPath     string
 	Shell              string
+	UI                 bool
 }
 
 // AbsRoot returns absolute path to the working directory
@@ -65,6 +66,14 @@ func (h *Handler) AbsRoot() (string, error) {
 
 // Run runs the start command
 func (h *Handler) Run(c *cli.Context) error {
+	if h.UI {
+		if h.Daemonize {
+			utils.Fatal("--ui and --daemonize cannot be used together")
+		}
+		utils.FatalOnErr(LaunchWithUI(h.SocketPath, h.Network, os.Args))
+		return nil
+	}
+
 	err := h.parseColors(c.String("colors"))
 	utils.FatalOnErr(err)
 
