@@ -208,6 +208,38 @@ func TestHighlightSearchLinePreservesANSIOutsideMatch(t *testing.T) {
 	}
 }
 
+func TestHighlightCurrentLinePreservesANSISegments(t *testing.T) {
+	m := Model{logsFocused: true, cursorLines: map[string]int{"web": 0}, selected: "web"}
+	line := "\x1b[32mgreen\x1b[0m reset \x1b[31mred\x1b[0m"
+	got := m.highlightCurrentLine(theme{
+		lineHighlight: lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")),
+	}, line, 0)
+
+	if stripANSI(got) != "> green reset red" && stripANSI(got) != "green reset red" {
+		t.Fatalf("plain text changed: %q", stripANSI(got))
+	}
+	if !strings.Contains(got, "\x1b[32m") {
+		t.Fatalf("lost green segment: %q", got)
+	}
+	if !strings.Contains(got, "\x1b[31m") {
+		t.Fatalf("lost red segment: %q", got)
+	}
+
+	bgPrefix := styleBackgroundPrefix(lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")))
+	greenIdx := strings.Index(got, "green")
+	redIdx := strings.Index(got, "red")
+	if greenIdx <= 0 || !strings.Contains(got[:greenIdx], bgPrefix) {
+		t.Fatalf("green segment missing highlight background: %q", got)
+	}
+	if redIdx <= 0 || !strings.Contains(got[:redIdx], bgPrefix) {
+		t.Fatalf("red segment missing highlight background: %q", got)
+	}
+	resetIdx := strings.Index(got, " reset ")
+	if resetIdx <= 0 || !strings.Contains(got[:resetIdx], bgPrefix) {
+		t.Fatalf("reset segment missing highlight background: %q", got)
+	}
+}
+
 func TestFilterHidesNonMatchingLinesAndHighlights(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	m := stageFourModel()

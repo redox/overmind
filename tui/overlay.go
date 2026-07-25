@@ -235,11 +235,41 @@ func (m Model) highlightCurrentLine(t theme, line string, lineIndex int) string 
 	if t.noColor {
 		return "> " + line
 	}
-	style := t.selected
-	if !m.focused {
-		style = t.selectedBlurred
+	return highlightANSILine(line, t.lineHighlight)
+}
+
+func styleBackgroundPrefix(style lipgloss.Style) string {
+	return strings.TrimSuffix(style.Render(""), "\x1b[m")
+}
+
+func highlightANSILine(line string, bg lipgloss.Style) string {
+	line = sanitizeLine(line)
+	bgPrefix := styleBackgroundPrefix(bg)
+	var b strings.Builder
+	i := 0
+	activeSGR := ""
+	for i < len(line) {
+		if seq, next, ok := readSGR(line, i); ok {
+			activeSGR = updateActiveSGR(activeSGR, seq)
+			i = next
+			continue
+		}
+		start := i
+		for i < len(line) {
+			if _, _, ok := readSGR(line, i); ok {
+				break
+			}
+			_, size := utf8.DecodeRuneInString(line[i:])
+			i += size
+		}
+		if start >= i {
+			continue
+		}
+		b.WriteString(activeSGR)
+		b.WriteString(bgPrefix)
+		b.WriteString(line[start:i])
 	}
-	return style.Render(line)
+	return b.String()
 }
 
 func (m Model) highlightSearchLine(t theme, line string, lineIndex int) string {
