@@ -9,6 +9,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/redox/overmind/v2/protocol"
 )
@@ -235,11 +236,80 @@ func (m Model) highlightCurrentLine(t theme, line string, lineIndex int) string 
 	if t.noColor {
 		return "> " + line
 	}
-	return highlightANSILine(line, t.lineHighlight)
+	line = highlightANSILine(line, t.lineHighlight)
+	return padLineHighlight(line, t.lineHighlight, m.viewport.Width())
+}
+
+func padLineHighlight(line string, bg lipgloss.Style, width int) string {
+	if width <= 0 {
+		return line
+	}
+	plainWidth := ansi.StringWidth(line)
+	if plainWidth >= width {
+		return line
+	}
+	padding := strings.Repeat(" ", width-plainWidth)
+	if padding == "" {
+		return line
+	}
+	return line + buildHighlightSGR("", styleBackgroundPrefix(bg)) + padding
 }
 
 func styleBackgroundPrefix(style lipgloss.Style) string {
 	return strings.TrimSuffix(style.Render(""), "\x1b[m")
+}
+
+func sgrParamParts(seq string) []string {
+	if seq == "" {
+		return nil
+	}
+	if !strings.HasPrefix(seq, "\x1b[") || !strings.HasSuffix(seq, "m") {
+		return nil
+	}
+	params := strings.TrimSuffix(strings.TrimPrefix(seq, "\x1b["), "m")
+	if params == "" {
+		return nil
+	}
+	return strings.Split(params, ";")
+}
+
+func foregroundSGRParts(parts []string) []string {
+	if len(parts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" || part == "0" {
+			out = out[:0]
+			continue
+		}
+		if isBackgroundSGRPart(part) {
+			continue
+		}
+		out = append(out, part)
+	}
+	return out
+}
+
+func isBackgroundSGRPart(part string) bool {
+	switch {
+	case part == "49":
+		return true
+	case strings.HasPrefix(part, "48"):
+		return true
+	case part >= "40" && part <= "47":
+		return true
+	default:
+		return false
+	}
+}
+
+func buildHighlightSGR(activeSGR, bgPrefix string) string {
+	parts := append(foregroundSGRParts(sgrParamParts(activeSGR)), sgrParamParts(bgPrefix)...)
+	if len(parts) == 0 {
+		return ""
+	}
+	return "\x1b[" + strings.Join(parts, ";") + "m"
 }
 
 func highlightANSILine(line string, bg lipgloss.Style) string {
@@ -265,8 +335,7 @@ func highlightANSILine(line string, bg lipgloss.Style) string {
 		if start >= i {
 			continue
 		}
-		b.WriteString(activeSGR)
-		b.WriteString(bgPrefix)
+		b.WriteString(buildHighlightSGR(activeSGR, bgPrefix))
 		b.WriteString(line[start:i])
 	}
 	return b.String()

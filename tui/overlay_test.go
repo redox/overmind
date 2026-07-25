@@ -215,28 +215,48 @@ func TestHighlightCurrentLinePreservesANSISegments(t *testing.T) {
 		lineHighlight: lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")),
 	}, line, 0)
 
-	if stripANSI(got) != "> green reset red" && stripANSI(got) != "green reset red" {
+	if stripANSI(got) != "green reset red" {
 		t.Fatalf("plain text changed: %q", stripANSI(got))
 	}
-	if !strings.Contains(got, "\x1b[32m") {
+	if !strings.Contains(got, "32;") {
 		t.Fatalf("lost green segment: %q", got)
 	}
-	if !strings.Contains(got, "\x1b[31m") {
+	if !strings.Contains(got, "31;") {
 		t.Fatalf("lost red segment: %q", got)
 	}
 
 	bgPrefix := styleBackgroundPrefix(lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")))
 	greenIdx := strings.Index(got, "green")
 	redIdx := strings.Index(got, "red")
-	if greenIdx <= 0 || !strings.Contains(got[:greenIdx], bgPrefix) {
+	if greenIdx <= 0 || !strings.Contains(got[:greenIdx], bgPrefix) && !strings.Contains(got[:greenIdx], "48;") {
 		t.Fatalf("green segment missing highlight background: %q", got)
 	}
-	if redIdx <= 0 || !strings.Contains(got[:redIdx], bgPrefix) {
+	if redIdx <= 0 || !strings.Contains(got[:redIdx], "48;") {
 		t.Fatalf("red segment missing highlight background: %q", got)
 	}
 	resetIdx := strings.Index(got, " reset ")
-	if resetIdx <= 0 || !strings.Contains(got[:resetIdx], bgPrefix) {
+	if resetIdx <= 0 || !strings.Contains(got[:resetIdx], "48;") {
 		t.Fatalf("reset segment missing highlight background: %q", got)
+	}
+}
+
+func TestHighlightCurrentLineSemanticLoggerFormat(t *testing.T) {
+	m := Model{logsFocused: true, cursorLines: map[string]int{"app": 0}, selected: "app"}
+	line := "2026-07-25 23:15:20.549756 \x1b[1;32mD\x1b[0m [51067:3760] \x1b[1;34mRails\x1b[0m -- sentry"
+	got := m.highlightCurrentLine(theme{
+		lineHighlight: lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")),
+	}, line, 0)
+
+	bgPrefix := styleBackgroundPrefix(lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")))
+	if strings.Count(got, bgPrefix) < 3 {
+		t.Fatalf("expected background on each segment, got %d in %q", strings.Count(got, bgPrefix), got)
+	}
+	dIdx := strings.Index(got, "D")
+	if dIdx <= 0 || !strings.Contains(got[:dIdx], "48;") {
+		t.Fatalf("D segment missing highlight background: %q", got)
+	}
+	if strings.Contains(got, "\x1b[1;32m\x1b[48;") {
+		t.Fatalf("highlight uses split fg/bg sequences: %q", got)
 	}
 }
 
