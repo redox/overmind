@@ -691,6 +691,7 @@ func (m *Model) refreshViewport() {
 		lines[len(lines)-1] = m.highlightSearchLine(t, lines[len(lines)-1], lineIndex)
 	}
 	m.viewport.SetContentLines(lines)
+	m.syncViewportCursorGutter(t)
 	if m.follow[m.selected] {
 		m.viewport.GotoBottom()
 		if len(entries) > 0 {

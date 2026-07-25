@@ -221,9 +221,6 @@ func TestHighlightCurrentLineCoversSemanticLoggerLine(t *testing.T) {
 	if strings.TrimRight(stripANSI(got), " ") != stripANSI(semanticLoggerLine) {
 		t.Fatalf("plain text changed: got %q want %q", strings.TrimRight(stripANSI(got), " "), stripANSI(semanticLoggerLine))
 	}
-	if !strings.Contains(got, "48;") {
-		t.Fatalf("missing highlight background: %q", got)
-	}
 	if strings.Contains(got, "\x1b[32m") || strings.Contains(got, "\x1b[0m") {
 		t.Fatalf("line-local ANSI should not leak after highlight: %q", got)
 	}

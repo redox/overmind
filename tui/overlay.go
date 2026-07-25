@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -236,24 +237,32 @@ func (m Model) highlightCurrentLine(t theme, line string, lineIndex int) string 
 	if t.noColor {
 		return "> " + line
 	}
-	plain := stripANSI(sanitizeLine(line))
-	highlighted := t.lineHighlight.Render(plain)
-	return padLineHighlight(highlighted, t.lineHighlight, m.viewport.Width())
+	plain := ansi.Strip(sanitizeLine(line))
+	width := m.viewport.Width()
+	if width > ansi.StringWidth(plain) {
+		plain += strings.Repeat(" ", width-ansi.StringWidth(plain))
+	}
+	return t.lineHighlight.Render(plain)
 }
 
-func padLineHighlight(line string, bg lipgloss.Style, width int) string {
-	if width <= 0 {
-		return line
+func (m *Model) syncViewportCursorGutter(t theme) {
+	if !m.logsFocused {
+		m.viewport.LeftGutterFunc = nil
+		return
 	}
-	plainWidth := ansi.StringWidth(line)
-	if plainWidth >= width {
-		return line
+	cursorIdx := m.cursorLines[m.selected]
+	m.viewport.LeftGutterFunc = func(ctx viewport.GutterContext) string {
+		if cursorIdx >= 0 && ctx.Index == cursorIdx {
+			if t.noColor {
+				return "> "
+			}
+			return t.lineHighlight.Render(" ")
+		}
+		if t.noColor {
+			return "  "
+		}
+		return " "
 	}
-	padding := strings.Repeat(" ", width-plainWidth)
-	if padding == "" {
-		return line
-	}
-	return line + bg.Render(padding)
 }
 
 func (m Model) highlightSearchLine(t theme, line string, lineIndex int) string {
