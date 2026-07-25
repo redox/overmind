@@ -12,6 +12,12 @@ import (
 	"github.com/DarthSim/overmind/v2/protocol"
 )
 
+const (
+	controlActionQuit    = "quit"
+	controlActionRestart = "restart"
+	controlActionStop    = "stop"
+)
+
 // Client talks to an Overmind master over the command socket.
 type Client struct {
 	Network    string
@@ -121,9 +127,9 @@ func (c *Client) Control(ctx context.Context, action, process string) (protocol.
 
 	var cmd string
 	switch action {
-	case "quit":
+	case controlActionQuit:
 		cmd = fmt.Sprintf("control %d quit", protocol.WatchVersion)
-	case "restart", "stop":
+	case controlActionRestart, controlActionStop:
 		if process == "" {
 			return protocol.ControlResult{OK: false, Action: action, Error: "process name required"}, nil
 		}

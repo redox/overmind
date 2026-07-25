@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/DarthSim/overmind/v2/protocol"
 )
@@ -466,7 +467,7 @@ func TestMouseClickFocusesLogPane(t *testing.T) {
 func TestRestartDisabledOnAll(t *testing.T) {
 	m := testModel()
 	m.selected = tabAll
-	updated, cmd := m.controlSelected("restart")
+	updated, cmd := m.controlSelected(controlActionRestart)
 	m = updated.(Model)
 	if cmd != nil {
 		t.Fatal("expected no command on All tab")
@@ -499,17 +500,17 @@ func TestIngestUpdatesUnread(t *testing.T) {
 
 func TestModelUsesInjectedBackendForControl(t *testing.T) {
 	backend := &fakeBackend{
-		controlResult: protocol.ControlResult{OK: true, Action: "restart", Process: "web"},
+		controlResult: protocol.ControlResult{OK: true, Action: controlActionRestart, Process: "web"},
 	}
 	m := NewModel(backend, false)
 	m.selected = "web"
 
-	_, cmd := m.controlSelected("restart")
+	_, cmd := m.controlSelected(controlActionRestart)
 	if cmd == nil {
 		t.Fatal("expected control command")
 	}
 	msg := cmd()
-	if backend.controlAction != "restart" || backend.controlName != "web" {
+	if backend.controlAction != controlActionRestart || backend.controlName != "web" {
 		t.Fatalf("control = %q %q", backend.controlAction, backend.controlName)
 	}
 	if result, ok := msg.(controlResultMsg); !ok || !result.OK {
@@ -831,7 +832,7 @@ func TestGoldenMainView(t *testing.T) {
 	m.statusUntil = time.Now().Add(time.Hour)
 	m.refreshViewport()
 
-	content := m.View().Content
+	content := ansi.Strip(m.View().Content)
 	for _, want := range []string{"[All]", "web", "worker", "demo", "follow", "restart web ok"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("missing %q in:\n%s", want, content)

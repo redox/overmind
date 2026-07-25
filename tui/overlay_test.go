@@ -420,7 +420,7 @@ func TestStaleStopConfirmationDoesNotRepeatStop(t *testing.T) {
 
 func TestRestartIsImmediateWhileDestructiveActionsConfirm(t *testing.T) {
 	backend := &fakeBackend{
-		controlResult: protocol.ControlResult{OK: true, Action: "restart", Process: "web"},
+		controlResult: protocol.ControlResult{OK: true, Action: controlActionRestart, Process: "web"},
 	}
 	m := stageFourModel()
 	m.backend = backend
@@ -432,7 +432,7 @@ func TestRestartIsImmediateWhileDestructiveActionsConfirm(t *testing.T) {
 		t.Fatalf("restart overlay=%v cmd=%v", m.overlay.kind, cmd)
 	}
 	_ = cmd()
-	if backend.controlAction != "restart" {
+	if backend.controlAction != controlActionRestart {
 		t.Fatalf("restart action = %q", backend.controlAction)
 	}
 

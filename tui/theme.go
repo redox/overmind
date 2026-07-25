@@ -82,11 +82,6 @@ func (t theme) processStyle(color int) lipgloss.Style {
 	return lipgloss.NewStyle().Foreground(lipgloss.ANSIColor(color))
 }
 
-func (t theme) lifecycleBadge(process protocol.ProcessSnapshot) string {
-	label, style := t.lifecycleBadgeParts(process)
-	return style.Render(label)
-}
-
 func (t theme) lifecycleBadgeParts(process protocol.ProcessSnapshot) (string, lipgloss.Style) {
 	label := strings.ToUpper(string(process.State))
 	if label == "" {
@@ -147,11 +142,6 @@ func (t theme) stateEventMarker(state *protocol.StatePayload) string {
 		style = t.stateStopped
 	}
 	return style.Render(marker)
-}
-
-func (t theme) connectionLabel(connected, connecting bool) string {
-	label, style := t.connectionParts(connected, connecting)
-	return style.Render(label)
 }
 
 func (t theme) connectionParts(connected, connecting bool) (string, lipgloss.Style) {

@@ -110,7 +110,7 @@ func NewModel(backend Backend, remoteTCP bool) Model {
 func (m Model) Init() tea.Cmd {
 	return batchCmds(
 		m.startWatch(0),
-		func() tea.Msg { return tea.RequestBackgroundColor() },
+		tea.RequestBackgroundColor,
 	)
 }
 
@@ -460,7 +460,7 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.scrollOffsets[m.selected] = m.viewport.YOffset()
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Restart):
-		return m.controlSelected("restart")
+		return m.controlSelected(controlActionRestart)
 	case keypkg.Matches(msg, workspaceKeys.Stop):
 		process, ok := m.selectedProcess()
 		if !ok {
@@ -740,7 +740,7 @@ func (m Model) quitStack() tea.Cmd {
 	cancel := m.cancel
 	return tea.Sequence(
 		func() tea.Msg {
-			_, _ = backend.Control(context.Background(), "quit", "")
+			_, _ = backend.Control(context.Background(), controlActionQuit, "")
 			cancel()
 			return nil
 		},

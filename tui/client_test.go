@@ -134,11 +134,11 @@ func TestClientControl(t *testing.T) {
 		if string(buf[:n]) != "control 1 restart web\n" {
 			t.Errorf("cmd: %q", string(buf[:n]))
 		}
-		_ = json.NewEncoder(conn).Encode(protocol.ControlResult{OK: true, Action: "restart", Process: "web"})
+		_ = json.NewEncoder(conn).Encode(protocol.ControlResult{OK: true, Action: controlActionRestart, Process: "web"})
 	})
 
 	c := &Client{Network: network, SocketPath: addr}
-	res, err := c.Control(context.Background(), "restart", "web")
+	res, err := c.Control(context.Background(), controlActionRestart, "web")
 	if err != nil {
 		t.Fatal(err)
 	}

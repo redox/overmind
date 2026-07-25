@@ -710,7 +710,7 @@ func (m Model) executePaletteCommand(command paletteCommand) (tea.Model, tea.Cmd
 		return m, nil
 	case commandRestartSelected:
 		m.closeOverlay()
-		return m.controlSelected("restart")
+		return m.controlSelected(controlActionRestart)
 	case commandRestartAll:
 		m.closeOverlay()
 		m.setStatus("restart all requires stage 5 protocol support")
