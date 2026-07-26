@@ -164,6 +164,62 @@ func TestMouseWheelScrollsLogsAndPausesFollow(t *testing.T) {
 	}
 }
 
+func TestMouseWheelScrollToBottomResumesFollowAndClearsUnread(t *testing.T) {
+	m := stageTwoModel(80, 12)
+	for i := range 30 {
+		m.logs.Append(LogEntry{Process: "web", Text: fmt.Sprintf("line %02d", i)})
+	}
+	m.refreshViewport()
+	m.follow[tabAll] = false
+	m.unread[tabAll] = 4
+	m.viewport.GotoTop()
+	m.scrollOffsets[tabAll] = m.viewport.YOffset()
+
+	for !m.viewport.AtBottom() {
+		updated, _ := m.Update(tea.MouseWheelMsg(tea.Mouse{
+			X:      10,
+			Y:      5,
+			Button: tea.MouseWheelDown,
+		}))
+		m = updated.(Model)
+		if m.viewport.AtBottom() {
+			break
+		}
+	}
+
+	if !m.viewport.AtBottom() {
+		t.Fatal("expected to reach bottom via mouse wheel")
+	}
+	if !m.follow[tabAll] {
+		t.Fatal("scroll to bottom should resume follow")
+	}
+	if m.unread[tabAll] != 0 {
+		t.Fatalf("unread=%d, want 0", m.unread[tabAll])
+	}
+}
+
+func TestFocusedCursorToBottomResumesFollowAndClearsUnread(t *testing.T) {
+	m := stageTwoModel(80, 12)
+	for i := range 20 {
+		m.logs.Append(LogEntry{Text: fmt.Sprintf("line %02d", i)})
+	}
+	m.logsFocused = true
+	m.follow[tabAll] = false
+	m.unread[tabAll] = 3
+	m.cursorLines[tabAll] = 0
+	m.refreshViewport()
+
+	updated, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnd}))
+	m = updated.(Model)
+
+	if !m.follow[tabAll] {
+		t.Fatal("cursor on last line should resume follow")
+	}
+	if m.unread[tabAll] != 0 {
+		t.Fatalf("unread=%d, want 0", m.unread[tabAll])
+	}
+}
+
 func TestMouseClickSelectsOnlyVisibleWideProcessRows(t *testing.T) {
 	m := stageTwoModel(120, 24)
 	m.processes = []protocol.ProcessSnapshot{{Name: "web"}, {Name: "worker"}}

@@ -446,10 +446,9 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.moveLogCursor(max(1, m.viewport.Height()/2))
 			return m, nil
 		}
+		m.follow[m.selected] = false
 		m.viewport.ScrollDown(m.viewport.Height() / 2)
-		if m.viewport.AtBottom() {
-			m.follow[m.selected] = true
-		}
+		m.resumeFollowIfAtBottom()
 		m.scrollOffsets[m.selected] = m.viewport.YOffset()
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Home):
@@ -466,9 +465,8 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.moveLogCursorTo(-1)
 			return m, nil
 		}
-		m.follow[m.selected] = true
-		m.unread[m.selected] = 0
 		m.viewport.GotoBottom()
+		m.resumeFollowIfAtBottom()
 		m.scrollOffsets[m.selected] = m.viewport.YOffset()
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Restart):
@@ -521,6 +519,7 @@ func (m Model) handleMouseWheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
 	case tea.MouseWheelDown:
 		m.follow[m.selected] = false
 		m.viewport.ScrollDown(wheelDelta)
+		m.resumeFollowIfAtBottom()
 	}
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
 	return m, nil
@@ -751,7 +750,8 @@ func (m *Model) moveLogCursor(delta int) {
 	idx := m.cursorLines[m.selected] + delta
 	idx = max(0, min(idx, len(entries)-1))
 	m.cursorLines[m.selected] = idx
-	m.follow[m.selected] = idx == len(entries)-1
+	m.follow[m.selected] = false
+	m.resumeFollowIfAtBottom()
 	m.refreshViewport()
 	m.viewport.EnsureVisible(idx, 0, m.viewport.Width())
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
@@ -767,10 +767,29 @@ func (m *Model) moveLogCursorTo(index int) {
 	}
 	index = max(0, min(index, len(entries)-1))
 	m.cursorLines[m.selected] = index
-	m.follow[m.selected] = index == len(entries)-1
+	m.follow[m.selected] = false
+	m.resumeFollowIfAtBottom()
 	m.refreshViewport()
 	m.viewport.EnsureVisible(index, 0, m.viewport.Width())
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
+}
+
+// resumeFollowIfAtBottom resumes follow and clears unread when the view is
+// pinned to the latest log content for the current stream.
+func (m *Model) resumeFollowIfAtBottom() {
+	if !m.atLogBottom() {
+		return
+	}
+	m.follow[m.selected] = true
+	m.unread[m.selected] = 0
+}
+
+func (m *Model) atLogBottom() bool {
+	if m.logsFocused {
+		entries := m.visibleEntries()
+		return len(entries) > 0 && m.cursorLines[m.selected] == len(entries)-1
+	}
+	return m.viewport.AtBottom()
 }
 
 func (m *Model) setStatus(s string) {
