@@ -189,9 +189,19 @@ func (m Model) renderStatusBar(t theme) string {
 }
 
 func (m Model) renderContextFooter(t theme) string {
+	if m.selection.active() {
+		nav := m.selection.label() + " · y/⌘C copy · Esc cancel"
+		if m.selection.kind == selectionVisualLine {
+			nav += " · j/k extend"
+		} else {
+			nav += " · hjkl extend"
+		}
+		return t.footer.Render(padDisplay(nav, m.width))
+	}
+
 	navigation := "j/k/↑↓ move process focus · Enter logs"
 	if m.logsFocused {
-		navigation = "j/k/↑↓ move line · ←→/h l pan · Esc processes"
+		navigation = "j/k/↑↓ move line · ←→/h l pan · v/V select · Esc processes"
 	}
 
 	var footer string
@@ -217,6 +227,9 @@ const helpText = `Keys:
   ←→ / h l          pan logs horizontally (wrap off)
   PgUp/PgDn Home/End scroll and jump through logs
   Enter · Esc       focus logs · processes (clears search/filter)
+  v · V             visual select · visual line select (logs focused)
+  y · ⌘C            yank selection to clipboard
+  mouse drag        select log text (then y / ⌘C to copy)
   w                 toggle line wrap
   p                 process switcher
   Ctrl-P            command palette

@@ -24,6 +24,7 @@ type theme struct {
 	selected        lipgloss.Style
 	selectedBlurred lipgloss.Style
 	lineHighlight   lipgloss.Style
+	selection       lipgloss.Style
 	unread          lipgloss.Style
 	paused          lipgloss.Style
 	border          lipgloss.Style
@@ -62,6 +63,7 @@ func newTheme(darkBackground bool) theme {
 		selected:        lipgloss.NewStyle().Bold(true).Foreground(accent).Background(accentSoft),
 		selectedBlurred: lipgloss.NewStyle().Bold(true).Foreground(accent),
 		lineHighlight:   lipgloss.NewStyle().Background(accentSoft),
+		selection:       lipgloss.NewStyle().Foreground(text).Background(accent),
 		unread:          lipgloss.NewStyle().Bold(true).Foreground(warning),
 		paused:          lipgloss.NewStyle().Bold(true).Foreground(warning),
 		border:          lipgloss.NewStyle().Foreground(accent),

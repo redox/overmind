@@ -61,12 +61,12 @@ type overlaySnapshot struct {
 }
 
 type overlayState struct {
-	kind         overlayKind
-	input        textinput.Model
-	index        int
-	scroll       int
-	confirmation confirmation
-	previous     *overlaySnapshot
+	kind           overlayKind
+	input          textinput.Model
+	index          int
+	scroll         int
+	confirmation   confirmation
+	previous       *overlaySnapshot
 	searchQuery    string
 	searchIndex    int
 	searchFilter   bool
@@ -226,8 +226,44 @@ func (m Model) plainEntryLine(entry LogEntry) string {
 	return text
 }
 
+func (m Model) highlightSelectionLine(t theme, line string, lineIndex int) string {
+	if !m.selection.active() {
+		return line
+	}
+	lo, hi := m.selection.lineRange()
+	if lineIndex < lo || lineIndex > hi {
+		return line
+	}
+
+	plain := ansi.Strip(sanitizeLine(line))
+	runes := []rune(plain)
+	if len(runes) == 0 {
+		return line
+	}
+
+	startCol, endCol := 0, len(runes)-1
+	if m.selection.kind != selectionVisualLine {
+		start, end := m.selection.normalized()
+		if lineIndex == start.line {
+			startCol = clampCol(start.col, len(runes))
+		}
+		if lineIndex == end.line {
+			endCol = clampCol(end.col, len(runes))
+		}
+	}
+
+	if t.noColor {
+		return highlightSelectionSpan(plain, startCol, endCol, func(s string) string {
+			return "[" + s + "]"
+		})
+	}
+	return highlightSelectionSpan(plain, startCol, endCol, func(s string) string {
+		return t.selection.Render(s)
+	})
+}
+
 func (m Model) highlightCurrentLine(t theme, line string, lineIndex int) string {
-	if !m.logsFocused {
+	if !m.logsFocused || m.selection.active() {
 		return line
 	}
 	idx := m.cursorLines[m.selected]

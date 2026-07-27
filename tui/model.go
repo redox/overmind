@@ -56,6 +56,7 @@ type Model struct {
 	focused        bool // terminal window focus (Focus/Blur)
 	logsFocused    bool // logs pane vs process list/tabs
 	softWrap       bool
+	selection      logSelection
 
 	selected string // "" = All
 	recent   []string
@@ -252,6 +253,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.MouseClickMsg:
 		return m.handleMouseClick(msg)
+
+	case tea.MouseMotionMsg:
+		return m.handleMouseMotion(msg)
+
+	case tea.MouseReleaseMsg:
+		return m.handleMouseRelease(msg)
 	}
 
 	return m, nil
@@ -394,6 +401,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.focusLogs()
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.BlurLogs):
+		if m.selection.active() {
+			m.clearSelection()
+			return m, nil
+		}
 		if m.logsFocused {
 			m.logsFocused = false
 			return m, nil
@@ -401,6 +412,23 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.search.query != "" || m.search.filter {
 			m.search = searchState{}
 			m.refreshViewport()
+		}
+		return m, nil
+	case keypkg.Matches(msg, workspaceKeys.Yank), keypkg.Matches(msg, workspaceKeys.Copy):
+		if m.selection.active() {
+			return m.yankSelection()
+		}
+		return m, nil
+	case keypkg.Matches(msg, workspaceKeys.Visual):
+		if m.logsFocused {
+			m.beginVisualSelection(selectionVisual)
+			return m, nil
+		}
+		return m, nil
+	case keypkg.Matches(msg, workspaceKeys.VisualLine):
+		if m.logsFocused {
+			m.beginVisualSelection(selectionVisualLine)
+			return m, nil
 		}
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Wrap):
@@ -412,6 +440,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.refreshViewport()
 			return m, nil
 		}
+		if m.selection.active() {
+			m.extendSelectionByLines(-1)
+			return m, nil
+		}
 		m.moveLogCursor(-1)
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Down):
@@ -420,20 +452,36 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.refreshViewport()
 			return m, nil
 		}
+		if m.selection.active() {
+			m.extendSelectionByLines(1)
+			return m, nil
+		}
 		m.moveLogCursor(1)
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Left):
+		if m.selection.active() && m.selection.kind != selectionVisualLine {
+			m.extendSelectionByCols(-1)
+			return m, nil
+		}
 		if m.logsFocused && !m.softWrap {
 			m.viewport.ScrollLeft(6)
 		}
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Right):
+		if m.selection.active() && m.selection.kind != selectionVisualLine {
+			m.extendSelectionByCols(1)
+			return m, nil
+		}
 		if m.logsFocused && !m.softWrap {
 			m.viewport.ScrollRight(6)
 		}
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.PageUp):
 		if m.logsFocused {
+			if m.selection.active() {
+				m.extendSelectionByLines(-max(1, m.viewport.Height()/2))
+				return m, nil
+			}
 			m.moveLogCursor(-max(1, m.viewport.Height()/2))
 			return m, nil
 		}
@@ -443,6 +491,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.PageDown):
 		if m.logsFocused {
+			if m.selection.active() {
+				m.extendSelectionByLines(max(1, m.viewport.Height()/2))
+				return m, nil
+			}
 			m.moveLogCursor(max(1, m.viewport.Height()/2))
 			return m, nil
 		}
@@ -453,6 +505,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.Home):
 		if m.logsFocused {
+			if m.selection.active() {
+				m.extendSelectionToLine(0)
+				return m, nil
+			}
 			m.moveLogCursorTo(0)
 			return m, nil
 		}
@@ -462,6 +518,10 @@ func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case keypkg.Matches(msg, workspaceKeys.End):
 		if m.logsFocused {
+			if m.selection.active() {
+				m.extendSelectionToLine(-1)
+				return m, nil
+			}
 			m.moveLogCursorTo(-1)
 			return m, nil
 		}
@@ -531,14 +591,16 @@ func (m Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
+	if localX, localY, ok := screenToLogsLocal(m.width, m.height, msg.X, msg.Y); ok {
+		m.beginMouseSelection(localX, localY)
+		return m, nil
+	}
+
 	if m.width >= wideLayoutBreakpoint {
-		if msg.X >= processListWidth+1 {
-			m.focusLogs()
-			return m, nil
-		}
 		if msg.X < 0 || msg.X >= processListWidth {
 			return m, nil
 		}
+		m.clearSelection()
 		m.logsFocused = false
 		workspaceRow := msg.Y - 1
 		workspaceHeight := max(1, m.height-3)
@@ -562,13 +624,10 @@ func (m Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	if msg.Y > 1 {
-		m.focusLogs()
-		return m, nil
-	}
 	if msg.Y != 1 || msg.X < 0 {
 		return m, nil
 	}
+	m.clearSelection()
 	m.logsFocused = false
 	x := 0
 	t := newTheme(m.darkBackground)
@@ -585,6 +644,37 @@ func (m Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 		}
 		x += width + 1
 	}
+	return m, nil
+}
+
+func (m Model) handleMouseMotion(msg tea.MouseMotionMsg) (tea.Model, tea.Cmd) {
+	if !m.selection.dragging || msg.Button != tea.MouseLeft || m.overlay.kind != overlayNone {
+		return m, nil
+	}
+	localX, localY, ok := screenToLogsLocal(m.width, m.height, msg.X, msg.Y)
+	if !ok {
+		return m, nil
+	}
+	m.updateMouseSelection(localX, localY)
+	return m, nil
+}
+
+func (m Model) handleMouseRelease(msg tea.MouseReleaseMsg) (tea.Model, tea.Cmd) {
+	if msg.Button != tea.MouseLeft || !m.selection.dragging {
+		return m, nil
+	}
+	if localX, localY, ok := screenToLogsLocal(m.width, m.height, msg.X, msg.Y); ok {
+		m.updateMouseSelection(localX, localY)
+	}
+	m.selection.dragging = false
+	if m.selection.anchor == m.selection.cursor {
+		// click without drag: keep line cursor, drop empty selection
+		m.cursorLines[m.selected] = m.selection.cursor.line
+		m.clearSelection()
+		m.refreshViewport()
+		return m, nil
+	}
+	m.refreshViewport()
 	return m, nil
 }
 
@@ -624,6 +714,7 @@ func (m *Model) selectTab(name string) {
 	if _, ok := m.follow[name]; !ok {
 		m.follow[name] = true
 	}
+	m.clearSelection()
 }
 
 func (m *Model) pushRecent(name string) {
@@ -686,6 +777,7 @@ func (m *Model) refreshViewport() {
 		if m.showTimestamps && !entry.Timestamp.IsZero() {
 			lines[len(lines)-1] = entry.Timestamp.Format("15:04:05.000") + " " + lines[len(lines)-1]
 		}
+		lines[len(lines)-1] = m.highlightSelectionLine(t, lines[len(lines)-1], lineIndex)
 		lines[len(lines)-1] = m.highlightCurrentLine(t, lines[len(lines)-1], lineIndex)
 		lines[len(lines)-1] = m.highlightSearchLine(t, lines[len(lines)-1], lineIndex)
 	}
