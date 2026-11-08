@@ -542,7 +542,7 @@ func TestIngestUpdatesUnread(t *testing.T) {
 	m := testModel()
 	m.processes = []protocol.ProcessSnapshot{{Name: "web", State: protocol.ProcessStateRunning}}
 	m.procIndex["web"] = 0
-	m.selected = tabAll
+	m.selected = "worker"
 
 	m.ingestEvent(protocol.Event{
 		Seq:     1,

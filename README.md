@@ -140,9 +140,17 @@ This starts Overmind in the background and opens an interactive view:
 
 * **All** tab shows every process’s output; Tab / Shift-Tab cycles process tabs
 * `p` opens a searchable process switcher
-* Scroll with ↑↓ / `j` `k` / PgUp/PgDn (scrolling pauses follow); `f` resumes tail-follow
+* ↑↓ / `j` `k` moves through processes; after `Enter`, it moves through log lines
+* Mouse wheel and PgUp/PgDn scroll logs consistently in either pane; scrolling up pauses follow, scrolling back to the bottom resumes it
+* `f` or End returns to live output and clears selection; Home jumps to the oldest retained logs
+* A “new” marker indicates activity in a stream you are not following. Viewing **All** at the tail clears activity for every process
 * `r` restarts and `s` stops the selected process (disabled on the All tab)
-* `Enter` attaches to the process via tmux (not available when controlling a remote TCP master)
+* `Enter` focuses logs; `Esc` returns to process navigation; `a` attaches via tmux (not available when controlling a remote TCP master)
+* Drag across log text to select and copy it on release; the selection stays highlighted
+* With logs focused, `v` / `V` starts character / line selection; `y` copies it
+* Cmd+C also copies a selection when the terminal forwards that shortcut; terminals may handle Cmd+C themselves
+* Paste into search (`/`), the process switcher (`p`), or command palette (Ctrl-P) using the terminal’s Paste command; forwarded Cmd+V and Ctrl-V are also supported
+* On macOS, copying uses the native clipboard when available. Other terminals receive an OSC52 request, which requires terminal clipboard support
 * `d` detaches the UI but keeps the stack running; reattach with `overmind ui`
 * `q` / Ctrl-C asks for confirmation, then gracefully quits the whole stack
 * `?` shows the full key help

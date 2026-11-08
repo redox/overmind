@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -165,7 +166,7 @@ func (m *Model) gotoSearchMatch(index int) {
 	m.refreshViewport()
 
 	start, end := m.searchMatchDisplayColumns(match)
-	m.viewport.EnsureVisible(match.line, start, end)
+	m.ensureLogVisible(match.line, start, end)
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
 }
 
@@ -181,20 +182,7 @@ func (m Model) searchMatchDisplayColumns(match searchMatch) (int, int) {
 
 	start := lipgloss.Width(string(runes[:match.start]))
 	end := start + lipgloss.Width(string(runes[match.start:match.end]))
-	if !newTheme(m.darkBackground).noColor {
-		return start, end
-	}
-
-	for i, candidate := range m.search.matches {
-		if i == m.search.current {
-			break
-		}
-		if candidate.line == match.line {
-			start += 2
-			end += 2
-		}
-	}
-	return start, end + 4
+	return start, end
 }
 
 func (m Model) plainEntryLine(entry LogEntry) string {
@@ -253,9 +241,7 @@ func (m Model) highlightSelectionLine(t theme, line string, lineIndex int) strin
 	}
 
 	if t.noColor {
-		return highlightSelectionSpan(plain, startCol, endCol, func(s string) string {
-			return "[" + s + "]"
-		})
+		return line
 	}
 	return highlightSelectionSpan(plain, startCol, endCol, func(s string) string {
 		return t.selection.Render(s)
@@ -271,10 +257,10 @@ func (m Model) highlightCurrentLine(t theme, line string, lineIndex int) string 
 		return line
 	}
 	if t.noColor {
-		return "> " + line
+		return line
 	}
 	plain := ansi.Strip(sanitizeLine(line))
-	width := m.viewport.Width()
+	width := max(1, m.viewport.Width()-1)
 	if width > ansi.StringWidth(plain) {
 		plain += strings.Repeat(" ", width-ansi.StringWidth(plain))
 	}
@@ -282,12 +268,25 @@ func (m Model) highlightCurrentLine(t theme, line string, lineIndex int) string 
 }
 
 func (m *Model) syncViewportCursorGutter(t theme) {
-	if !m.logsFocused {
-		m.viewport.LeftGutterFunc = nil
-		return
+	cursorIdx := -1
+	if m.logsFocused {
+		cursorIdx = m.cursorLines[m.selected]
 	}
-	cursorIdx := m.cursorLines[m.selected]
+	matchLine := -1
+	if len(m.search.matches) > 0 && m.search.current < len(m.search.matches) {
+		matchLine = m.search.matches[m.search.current].line
+	}
+	selection := m.selection
 	m.viewport.LeftGutterFunc = func(ctx viewport.GutterContext) string {
+		if t.noColor && selection.active() {
+			lo, hi := selection.lineRange()
+			if ctx.Index >= lo && ctx.Index <= hi {
+				return "│ "
+			}
+		}
+		if t.noColor && ctx.Index == matchLine {
+			return "» "
+		}
 		if cursorIdx >= 0 && ctx.Index == cursorIdx {
 			if t.noColor {
 				return "> "
@@ -325,29 +324,9 @@ func (m Model) highlightSearchLine(t theme, line string, lineIndex int) string {
 
 	plain := []rune(stripANSI(line))
 	if t.noColor {
-		var b strings.Builder
-		position := 0
-		for _, match := range matches {
-			if match.start < position || match.end > len(plain) {
-				continue
-			}
-			b.WriteString(string(plain[position:match.start]))
-			value := string(plain[match.start:match.end])
-			if match.current {
-				b.WriteString("[[")
-			} else {
-				b.WriteByte('[')
-			}
-			b.WriteString(value)
-			if match.current {
-				b.WriteString("]]")
-			} else {
-				b.WriteByte(']')
-			}
-			position = match.end
-		}
-		b.WriteString(string(plain[position:]))
-		return b.String()
+		// Search decorations must not insert cells into selectable log text.
+		// The current match is indicated in the fixed-width gutter instead.
+		return line
 	}
 
 	return highlightANSIMatches(sanitizeLine(line), plain, matches, func(value string, current bool) string {
@@ -466,6 +445,10 @@ func (m *Model) openOverlay(kind overlayKind) tea.Cmd {
 }
 
 func (m *Model) openOverlayMode(kind overlayKind, asFilter bool) tea.Cmd {
+	if m.selection.active() {
+		m.selection.clear()
+		m.refreshViewport()
+	}
 	m.overlay.kind = kind
 	m.overlay.index = 0
 	m.overlay.scroll = 0
@@ -509,6 +492,7 @@ func (m *Model) openOverlayMode(kind overlayKind, asFilter bool) tea.Cmd {
 func (m *Model) closeOverlay() {
 	m.overlay.input.Blur()
 	m.overlay = newOverlayState()
+	m.acknowledgeActivity()
 }
 
 func (m *Model) openConfirmation(command commandID, target, prompt string, restore bool) {
@@ -543,6 +527,9 @@ func (m *Model) cancelConfirmation() tea.Cmd {
 }
 
 func (m Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.textOverlayActive() && (msg.String() == "super+v" || (runtime.GOOS == "darwin" && msg.String() == "ctrl+v")) {
+		return m, m.pasteClipboardCmd()
+	}
 	switch m.overlay.kind {
 	case overlayHelp:
 		switch msg.String() {
@@ -803,10 +790,8 @@ func (m Model) executePaletteCommand(command paletteCommand) (tea.Model, tea.Cmd
 		m.closeOverlay()
 		return m, nil
 	case commandFollow:
-		m.follow[m.selected] = true
-		m.unread[m.selected] = 0
 		m.closeOverlay()
-		m.refreshViewport()
+		m.resumeFollow()
 		return m, nil
 	case commandAttach:
 		m.closeOverlay()

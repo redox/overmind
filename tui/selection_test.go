@@ -156,3 +156,45 @@ func TestViewportToLogPosSoftWrap(t *testing.T) {
 		t.Fatalf("pos = %+v, want line=0 col=12", pos)
 	}
 }
+
+func TestSelectionPreservesGraphemeClusters(t *testing.T) {
+	for _, text := range []string{"e\u0301x", "👩‍💻x"} {
+		want := strings.TrimSuffix(text, "x")
+		sel := logSelection{kind: selectionMouse, anchor: logPos{}, cursor: logPos{}}
+		if got := selectedText([]string{text}, sel); got != want {
+			t.Errorf("selectedText(%q) = %q, want %q", text, got, want)
+		}
+		if got := highlightSelectionSpan(text, 0, 0, func(s string) string { return "[" + s + "]" }); got != "["+want+"]x" {
+			t.Errorf("highlight = %q", got)
+		}
+	}
+}
+
+func TestDisplayColumnMapsGraphemeStart(t *testing.T) {
+	for _, tc := range []struct {
+		text       string
+		cell, want int
+	}{
+		{"e\u0301x", 1, 2}, {"👩‍💻x", 1, 0}, {"👩‍💻x", 2, 3},
+	} {
+		if got := displayColToRuneIndex([]rune(tc.text), tc.cell); got != tc.want {
+			t.Errorf("%q cell %d = %d, want %d", tc.text, tc.cell, got, tc.want)
+		}
+	}
+}
+
+func TestScreenToLogsLocalRejectsBeyondRightEdge(t *testing.T) {
+	if _, _, ok := screenToLogsLocal(120, 24, 120, 5); ok {
+		t.Fatal("outside terminal accepted")
+	}
+}
+
+func TestViewportToLogPosWrappedGrapheme(t *testing.T) {
+	// Viewport slices terminal cells rather than wrapping at word boundaries.
+	pos, ok := viewportToLogPos([]string{"e\u0301界👩‍💻x", "tail"}, viewportMapInput{
+		localX: 1, localY: 0, yOffset: 1, gutter: 1, viewWidth: 4, contentWidth: 3, softWrap: true,
+	})
+	if !ok || pos != (logPos{line: 0, col: 3}) {
+		t.Fatalf("pos = %+v, ok = %v", pos, ok)
+	}
+}

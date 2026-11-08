@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/rivo/uniseg"
 )
 
 type selectionKind int
@@ -22,10 +23,11 @@ type logPos struct {
 }
 
 type logSelection struct {
-	kind     selectionKind
-	anchor   logPos
-	cursor   logPos
-	dragging bool
+	kind          selectionKind
+	anchor        logPos
+	cursor        logPos
+	dragging      bool
+	resumeOnClick bool
 }
 
 func (s logSelection) active() bool {
@@ -65,7 +67,7 @@ func selectedText(lines []string, sel logSelection) string {
 
 	if start.line == end.line {
 		runes := []rune(lines[start.line])
-		start.col = clampCol(start.col, len(runes))
+		start.col = graphemeStart(runes, clampCol(start.col, len(runes)))
 		end.col = clampCol(end.col, len(runes))
 		if start.col > end.col {
 			start.col, end.col = end.col, start.col
@@ -73,13 +75,13 @@ func selectedText(lines []string, sel logSelection) string {
 		if start.col >= len(runes) {
 			return ""
 		}
-		endExcl := min(end.col+1, len(runes))
+		endExcl := graphemeEnd(runes, end.col)
 		return string(runes[start.col:endExcl])
 	}
 
 	var b strings.Builder
 	first := []rune(lines[start.line])
-	start.col = clampCol(start.col, len(first))
+	start.col = graphemeStart(first, clampCol(start.col, len(first)))
 	if start.col < len(first) {
 		b.WriteString(string(first[start.col:]))
 	}
@@ -91,7 +93,7 @@ func selectedText(lines []string, sel logSelection) string {
 	last := []rune(lines[end.line])
 	end.col = clampCol(end.col, len(last))
 	if len(last) > 0 {
-		b.WriteString(string(last[:min(end.col+1, len(last))]))
+		b.WriteString(string(last[:graphemeEnd(last, end.col)]))
 	}
 	return b.String()
 }
@@ -119,6 +121,8 @@ func highlightSelectionSpan(line string, startCol, endCol int, style func(string
 	if startCol > endCol {
 		startCol, endCol = endCol, startCol
 	}
+	startCol = graphemeStart(runes, startCol)
+	endCol = graphemeEnd(runes, endCol) - 1
 	before := string(runes[:startCol])
 	mid := string(runes[startCol : endCol+1])
 	after := string(runes[endCol+1:])
@@ -128,7 +132,7 @@ func highlightSelectionSpan(line string, startCol, endCol int, style func(string
 // screenToLogsLocal maps a terminal cell to coordinates inside the logs viewport.
 // Returns false when the click is outside the logs pane.
 func screenToLogsLocal(width, height, screenX, screenY int) (localX, localY int, ok bool) {
-	if width < minWidth || height < minHeight {
+	if width < minWidth || height < minHeight || screenX < 0 || screenX >= width {
 		return 0, 0, false
 	}
 	if screenY < 1 || screenY >= height-2 {
@@ -205,31 +209,46 @@ func viewportToLogPos(lines []string, in viewportMapInput) (logPos, bool) {
 	return logPos{}, false
 }
 
+// Columns are rune offsets at grapheme boundaries; terminal cells are not runes.
 func displayColToRuneIndex(runes []rune, displayCol int) int {
-	if len(runes) == 0 {
-		return 0
-	}
-	if displayCol <= 0 {
-		return 0
-	}
-	width := 0
-	for i, r := range runes {
-		w := ansi.StringWidth(string(r))
-		if w < 1 {
-			w = 1
+	g := uniseg.NewGraphemes(string(runes))
+	cell, offset, last := 0, 0, 0
+	for g.Next() {
+		cluster := g.Str()
+		width := ansi.StringWidth(cluster)
+		if cell+width > displayCol {
+			return offset
 		}
-		if width+w > displayCol {
-			return i
+		last = offset
+		cell += width
+		offset += len([]rune(cluster))
+	}
+	return last
+}
+
+func graphemeStart(runes []rune, col int) int {
+	offset := 0
+	g := uniseg.NewGraphemes(string(runes))
+	for g.Next() {
+		next := offset + len([]rune(g.Str()))
+		if col < next {
+			return offset
 		}
-		width += w
-		if width == displayCol {
-			if i+1 < len(runes) {
-				return i + 1
-			}
-			return i
+		offset = next
+	}
+	return offset
+}
+
+func graphemeEnd(runes []rune, col int) int {
+	offset := 0
+	g := uniseg.NewGraphemes(string(runes))
+	for g.Next() {
+		offset += len([]rune(g.Str()))
+		if col < offset {
+			return offset
 		}
 	}
-	return len(runes) - 1
+	return offset
 }
 
 func (s *logSelection) clear() {
@@ -272,39 +291,67 @@ func (m *Model) beginVisualSelection(kind selectionKind) {
 }
 
 func (m *Model) beginMouseSelection(localX, localY int) {
-	wasFocused := m.logsFocused
-	m.logsFocused = true
-	m.ensureLogCursor()
-	if !wasFocused {
-		m.syncViewportCursorGutter(newTheme(m.darkBackground))
-	}
+	// Map against the frame the user actually clicked before changing focus.
 	pos, ok := m.mapLogsLocal(localX, localY)
 	if !ok {
 		m.focusLogs()
 		return
 	}
+	if len(m.renderedLogs.entries) > 0 && m.renderedLogs.stream == m.selected && entryIndex(m.visibleEntries(), m.renderedLogs.entries[pos.line].retentionID) < 0 {
+		m.logsFocused = true
+		m.refreshViewport()
+		m.setStatus("clicked text expired from log history")
+		return
+	}
+	m.logsFocused = true
+	m.ensureLogCursor()
 	m.selection = logSelection{
-		kind:     selectionMouse,
-		anchor:   pos,
-		cursor:   pos,
-		dragging: true,
+		kind:          selectionMouse,
+		anchor:        pos,
+		cursor:        pos,
+		dragging:      true,
+		resumeOnClick: m.follow[m.selected],
 	}
 	m.cursorLines[m.selected] = pos.line
 	m.follow[m.selected] = false
 	m.refreshViewport()
 }
 
+// finishMouseSelection returns whether a drag selected a range of text.
+func (m *Model) finishMouseSelection() bool {
+	dragged := m.selection.anchor != m.selection.cursor
+	m.selection.dragging = false
+	if !dragged {
+		resume := m.selection.resumeOnClick
+		m.selection.clear()
+		m.follow[m.selected] = resume
+	}
+	m.refreshViewport()
+	return dragged
+}
+
 func (m *Model) updateMouseSelection(localX, localY int) {
+	m.maybeAutoscrollSelection(localY)
+	localY = max(0, min(localY, m.viewport.Height()-1))
+	localX = max(0, min(localX, m.viewport.Width()-1))
 	pos, ok := m.mapLogsLocal(localX, localY)
 	if !ok {
-		return
+		entries := m.visibleEntries()
+		if m.renderedLogs.stream == m.selected && len(m.renderedLogs.entries) > 0 {
+			entries = m.renderedLogs.entries
+		}
+		if len(entries) == 0 {
+			return
+		}
+		last := len(entries) - 1
+		runes := []rune(ansi.Strip(m.plainEntryLine(entries[last])))
+		pos = logPos{line: last, col: graphemeStart(runes, max(0, len(runes)-1))}
 	}
+
 	m.selection.cursor = pos
 	m.cursorLines[m.selected] = pos.line
 	m.follow[m.selected] = false
-	m.maybeAutoscrollSelection(localY)
 	m.refreshViewport()
-	m.viewport.EnsureVisible(pos.line, 0, m.viewport.Width())
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
 }
 
@@ -314,9 +361,9 @@ func (m *Model) maybeAutoscrollSelection(localY int) {
 		return
 	}
 	switch {
-	case localY <= 0:
+	case localY < 0:
 		m.viewport.ScrollUp(1)
-	case localY >= height-1:
+	case localY >= height:
 		m.viewport.ScrollDown(1)
 	}
 }
@@ -327,15 +374,16 @@ func (m Model) mapLogsLocal(localX, localY int) (logPos, bool) {
 	for i, entry := range entries {
 		lines[i] = ansi.Strip(m.plainEntryLine(entry))
 	}
-	gutter := 0
-	if m.logsFocused {
-		if newTheme(m.darkBackground).noColor {
-			gutter = 2
-		} else {
-			gutter = 1
-		}
+	softWrap, contentWidth := m.softWrap, m.logContentWidth()
+	if m.renderedLogs.stream == m.selected && len(m.renderedLogs.entries) > 0 {
+		lines = m.renderedLogs.lines
+		softWrap = m.renderedLogs.wrap
+		contentWidth = m.renderedLogs.width
 	}
-	contentWidth := max(1, m.viewport.Width()-gutter)
+	gutter := 1
+	if newTheme(m.darkBackground).noColor {
+		gutter = 2
+	}
 	return viewportToLogPos(lines, viewportMapInput{
 		localX:       localX,
 		localY:       localY,
@@ -343,7 +391,7 @@ func (m Model) mapLogsLocal(localX, localY int) (logPos, bool) {
 		xOffset:      m.viewport.XOffset(),
 		gutter:       gutter,
 		viewWidth:    m.viewport.Width(),
-		softWrap:     m.softWrap,
+		softWrap:     softWrap,
 		contentWidth: contentWidth,
 	})
 }
@@ -360,12 +408,12 @@ func (m *Model) extendSelectionByLines(delta int) {
 		m.selection.cursor.col = 0
 	} else {
 		runes := []rune(ansi.Strip(m.plainEntryLine(entries[line])))
-		m.selection.cursor.col = clampCol(m.selection.cursor.col, len(runes))
+		m.selection.cursor.col = graphemeStart(runes, clampCol(m.selection.cursor.col, len(runes)))
 	}
 	m.cursorLines[m.selected] = line
 	m.follow[m.selected] = false
 	m.refreshViewport()
-	m.viewport.EnsureVisible(line, 0, m.viewport.Width())
+	m.ensureSelectionCursorVisible()
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
 }
 
@@ -377,12 +425,20 @@ func (m *Model) extendSelectionByCols(delta int) {
 	line := m.selection.cursor.line
 	line = max(0, min(line, len(entries)-1))
 	runes := []rune(ansi.Strip(m.plainEntryLine(entries[line])))
-	col := m.selection.cursor.col + delta
+	col := m.selection.cursor.col
+	switch {
+	case delta > 0:
+		col = graphemeEnd(runes, col)
+	case delta < 0 && col == 0:
+		col = -1
+	case delta < 0:
+		col = graphemeStart(runes, col-1)
+	}
 	switch {
 	case col < 0 && line > 0:
 		line--
 		runes = []rune(ansi.Strip(m.plainEntryLine(entries[line])))
-		col = max(0, len(runes)-1)
+		col = graphemeStart(runes, max(0, len(runes)-1))
 	case col >= len(runes) && line < len(entries)-1:
 		line++
 		col = 0
@@ -393,7 +449,7 @@ func (m *Model) extendSelectionByCols(delta int) {
 	m.cursorLines[m.selected] = line
 	m.follow[m.selected] = false
 	m.refreshViewport()
-	m.viewport.EnsureVisible(line, 0, m.viewport.Width())
+	m.ensureSelectionCursorVisible()
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
 }
 
@@ -418,22 +474,31 @@ func (m *Model) extendSelectionToLine(index int) {
 	m.cursorLines[m.selected] = index
 	m.follow[m.selected] = false
 	m.refreshViewport()
-	m.viewport.EnsureVisible(index, 0, m.viewport.Width())
+	m.ensureSelectionCursorVisible()
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
+}
+
+func (m *Model) ensureSelectionCursorVisible() {
+	entries := m.visibleEntries()
+	pos := m.selection.cursor
+	if pos.line < 0 || pos.line >= len(entries) {
+		return
+	}
+	runes := []rune(ansi.Strip(m.plainEntryLine(entries[pos.line])))
+	col := graphemeStart(runes, clampCol(pos.col, len(runes)))
+	end := graphemeEnd(runes, col)
+	startCell := ansi.StringWidth(string(runes[:col]))
+	endCell := ansi.StringWidth(string(runes[:end]))
+	m.ensureLogVisible(pos.line, startCell, endCell)
 }
 
 func (m Model) yankSelection() (tea.Model, tea.Cmd) {
 	if !m.selection.active() {
 		return m, nil
 	}
-	entries := m.visibleEntries()
-	lines := make([]string, len(entries))
-	for i, entry := range entries {
-		lines[i] = ansi.Strip(m.plainEntryLine(entry))
-	}
-	text := selectedText(lines, m.selection)
+	cmd := m.copySelectionCmd()
 	m.selection.clear()
-	m.setStatus("copied")
+	m.setStatus("copying…")
 	m.refreshViewport()
-	return m, tea.SetClipboard(text)
+	return m, cmd
 }

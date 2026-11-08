@@ -17,16 +17,18 @@ const (
 
 // LogEntry is one structured line in the TUI log.
 type LogEntry struct {
-	Seq       uint64
-	Timestamp time.Time
-	Process   string
-	Text      string
-	Kind      LogEntryKind
-	State     *protocol.StatePayload
+	retentionID uint64 // Stable identity, including entries without a protocol sequence.
+	Seq         uint64
+	Timestamp   time.Time
+	Process     string
+	Text        string
+	Kind        LogEntryKind
+	State       *protocol.StatePayload
 }
 
 // LogBuffer retains chronological entries within entry and byte limits.
 type LogBuffer struct {
+	nextID     uint64
 	entries    []LogEntry
 	bytes      int
 	maxEntries int
@@ -43,6 +45,8 @@ func NewLogBuffer(maxEntries, maxBytes int) *LogBuffer {
 
 // Append adds an entry and returns entries evicted to enforce the limits.
 func (b *LogBuffer) Append(entry LogEntry) []LogEntry {
+	b.nextID++
+	entry.retentionID = b.nextID
 	b.entries = append(b.entries, entry)
 	b.bytes += logEntryBytes(entry)
 

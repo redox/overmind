@@ -12,6 +12,7 @@ import (
 )
 
 func TestVisualModeYankCopiesAndClears(t *testing.T) {
+	stubClipboardWrite(t)
 	m := selectionTestModel()
 	m.logsFocused = true
 	m.cursorLines["web"] = 0
@@ -41,8 +42,8 @@ func TestVisualModeYankCopiesAndClears(t *testing.T) {
 	if m.selection.active() {
 		t.Fatal("yank should clear selection")
 	}
-	if m.status != "copied" {
-		t.Fatalf("status = %q, want copied", m.status)
+	if m.status != "copying…" {
+		t.Fatalf("status = %q, want copying…", m.status)
 	}
 	if !m.logsFocused {
 		t.Fatal("yank should keep logs focused")
@@ -50,6 +51,7 @@ func TestVisualModeYankCopiesAndClears(t *testing.T) {
 }
 
 func TestVisualLineModeYank(t *testing.T) {
+	stubClipboardWrite(t)
 	m := selectionTestModel()
 	m.logsFocused = true
 	m.cursorLines["web"] = 1
@@ -98,6 +100,7 @@ func TestEscClearsSelectionKeepsLogsFocus(t *testing.T) {
 }
 
 func TestSuperCYankWithSelection(t *testing.T) {
+	stubClipboardWrite(t)
 	m := selectionTestModel()
 	m.logsFocused = true
 	m.cursorLines["web"] = 0
@@ -116,6 +119,7 @@ func TestSuperCYankWithSelection(t *testing.T) {
 }
 
 func TestMouseDragBuildsSelectionThenYank(t *testing.T) {
+	stubClipboardWrite(t)
 	m := selectionTestModel()
 	m.width = 120
 	m.height = 24
@@ -194,4 +198,169 @@ func selectionTestModel() Model {
 	m.selected = "web"
 	m.follow["web"] = false
 	return m
+}
+
+func TestMouseSelectionFocusKeepsGeometry(t *testing.T) {
+	m := selectionTestModel()
+	m.refreshViewport()
+	before := m.viewport.View()
+	pos, ok := m.mapLogsLocal(3, 0)
+	if !ok {
+		t.Fatal("map failed")
+	}
+	m.beginMouseSelection(3, 0)
+	if m.selection.anchor != pos {
+		t.Fatalf("anchor = %+v, original = %+v", m.selection.anchor, pos)
+	}
+	// Selection highlighting may change ANSI styling, but not visible cell positions.
+	if ansi.StringWidth(strings.Split(before, "\n")[0]) != ansi.StringWidth(strings.Split(m.viewport.View(), "\n")[0]) {
+		t.Fatal("focus changed viewport width")
+	}
+}
+
+func TestMouseDragAtVisibleEdgeDoesNotScroll(t *testing.T) {
+	m := selectionTestModel()
+	for i := 0; i < 60; i++ {
+		m.logs.Append(LogEntry{Process: "web", Text: fmt.Sprint(i)})
+	}
+	m.logsFocused = true
+	m.refreshViewport()
+	m.viewport.SetYOffset(10)
+	m.scrollOffsets[m.selected] = 10
+	m.beginMouseSelection(3, 2)
+	m.updateMouseSelection(3, 0)
+	if got := m.viewport.YOffset(); got != 10 {
+		t.Fatalf("offset = %d, want 10", got)
+	}
+}
+
+func TestVisualSelectionMovesByGrapheme(t *testing.T) {
+	m := selectionTestModel()
+	m.logs = NewLogBuffer(defaultLogMaxEntries, defaultLogMaxBytes)
+	m.logs.Append(LogEntry{Process: "web", Text: "e\u0301👩‍💻x"})
+	m.logsFocused = true
+	m.selection = logSelection{kind: selectionVisual}
+	m.extendSelectionByCols(1)
+	if m.selection.cursor.col != 2 {
+		t.Fatalf("right = %d, want 2", m.selection.cursor.col)
+	}
+	m.extendSelectionByCols(1)
+	if m.selection.cursor.col != 5 {
+		t.Fatalf("right = %d, want 5", m.selection.cursor.col)
+	}
+	m.extendSelectionByCols(-1)
+	if m.selection.cursor.col != 2 {
+		t.Fatalf("left = %d, want 2", m.selection.cursor.col)
+	}
+}
+
+func stubClipboardWrite(t *testing.T) {
+	t.Helper()
+	old := writeSystemClipboard
+	t.Cleanup(func() { writeSystemClipboard = old })
+	writeSystemClipboard = func(string) error { return nil }
+}
+
+func TestMouseClickKeepsFollowUntilDrag(t *testing.T) {
+	for _, following := range []bool{false, true} {
+		m := selectionTestModel()
+		m.follow[m.selected] = following
+		m.refreshViewport()
+		m.beginMouseSelection(3, 0)
+		m.finishMouseSelection()
+		if got := m.follow[m.selected]; got != following {
+			t.Fatalf("follow = %v, want %v", got, following)
+		}
+	}
+}
+
+func TestMouseDragPausesFollowing(t *testing.T) {
+	m := selectionTestModel()
+	m.follow[m.selected] = true
+	m.refreshViewport()
+	m.beginMouseSelection(3, 0)
+	m.updateMouseSelection(4, 1)
+	m.finishMouseSelection()
+	if m.follow[m.selected] {
+		t.Fatal("drag must pause following")
+	}
+}
+
+func TestVisualSelectionLeftCrossesLine(t *testing.T) {
+	m := selectionTestModel()
+	m.logsFocused = true
+	m.selection = logSelection{kind: selectionVisual, anchor: logPos{line: 1}, cursor: logPos{line: 1}}
+	m.extendSelectionByCols(-1)
+	if m.selection.cursor != (logPos{line: 0, col: 4}) {
+		t.Fatalf("cursor = %+v", m.selection.cursor)
+	}
+}
+
+func TestSearchHighlightKeepsSelectionGeometry(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	m := selectionTestModel()
+	m.search.query = "alpha"
+	m.refreshViewport()
+	line := m.highlightSearchLine(newTheme(false), "alpha", 0)
+	if ansi.Strip(line) != "alpha" {
+		t.Fatalf("search inserted cells into selectable text: %q", line)
+	}
+}
+
+func TestVisualSelectionRevealsEndpoint(t *testing.T) {
+	for _, wrap := range []bool{false, true} {
+		m := selectionTestModel()
+		m.logs = NewLogBuffer(defaultLogMaxEntries, defaultLogMaxBytes)
+		m.logs.Append(LogEntry{Process: "web", Text: strings.Repeat("界", 30)})
+		m.viewport.SetWidth(10)
+		m.viewport.SetHeight(2)
+		m.softWrap = wrap
+		m.viewport.SoftWrap = wrap
+		m.logsFocused = true
+		m.refreshViewport()
+		m.beginVisualSelection(selectionVisual)
+		for i := 0; i < 12; i++ {
+			m.extendSelectionByCols(1)
+		}
+		if wrap && m.viewport.YOffset() == 0 {
+			t.Fatal("wrapped endpoint remains below viewport")
+		}
+		if !wrap && m.viewport.XOffset() == 0 {
+			t.Fatal("endpoint remains right of viewport")
+		}
+	}
+}
+
+func TestOpeningOverlayClearsCachedSelection(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	m := selectionTestModel()
+	m.selection = logSelection{kind: selectionVisualLine}
+	m.refreshViewport()
+	m.openOverlay(overlayHelp)
+	m.closeOverlay()
+	before := m.viewport.View()
+	m.refreshViewport()
+	if before != m.viewport.View() {
+		t.Fatal("overlay left stale selection rendering in viewport")
+	}
+}
+
+func TestNoColorSelectionHasGutterCue(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	m := selectionTestModel()
+	m.selection = logSelection{kind: selectionVisualLine}
+	m.refreshViewport()
+	if !strings.HasPrefix(m.viewport.View(), "│ alpha") {
+		t.Fatalf("missing selection range cue: %q", m.viewport.View())
+	}
+}
+
+func TestMouseDragIntoBlankRowsSelectsThroughLastEntry(t *testing.T) {
+	m := selectionTestModel()
+	m.refreshViewport()
+	m.beginMouseSelection(2, 0)
+	m.updateMouseSelection(2, 10)
+	if m.selection.cursor != (logPos{line: 2, col: 4}) {
+		t.Fatalf("endpoint=%+v, want end of gamma", m.selection.cursor)
+	}
 }

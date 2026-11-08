@@ -6,10 +6,8 @@ import (
 	"os/exec"
 	"time"
 
-	keypkg "charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/redox/overmind/v2/protocol"
 )
@@ -67,7 +65,8 @@ type Model struct {
 	viewport viewport.Model
 
 	flushPending   bool
-	pendingEvicted map[string]int
+	renderedLogs   renderedLogView
+	logAnchors     map[string]logViewAnchor
 	scrollOffsets  map[string]int
 	cursorLines    map[string]int // index into visibleEntries(); -1 = unset
 	viewportStream string
@@ -92,21 +91,21 @@ func NewModel(backend Backend, remoteTCP bool) Model {
 	ctx, cancel := context.WithCancel(context.Background())
 	vp := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
 	return Model{
-		backend:        backend,
-		ctx:            ctx,
-		cancel:         cancel,
-		follow:         map[string]bool{tabAll: true},
-		unread:         map[string]int{},
-		logs:           NewLogBuffer(defaultLogMaxEntries, defaultLogMaxBytes),
-		pendingEvicted: map[string]int{},
-		scrollOffsets:  map[string]int{},
-		cursorLines:    map[string]int{},
-		procIndex:      map[string]int{},
-		viewport:       vp,
-		overlay:        newOverlayState(),
-		connecting:     true,
-		focused:        true,
-		remoteTCP:      remoteTCP,
+		backend:       backend,
+		ctx:           ctx,
+		cancel:        cancel,
+		follow:        map[string]bool{tabAll: true},
+		unread:        map[string]int{},
+		logs:          NewLogBuffer(defaultLogMaxEntries, defaultLogMaxBytes),
+		logAnchors:    map[string]logViewAnchor{},
+		scrollOffsets: map[string]int{},
+		cursorLines:   map[string]int{},
+		procIndex:     map[string]int{},
+		viewport:      vp,
+		overlay:       newOverlayState(),
+		connecting:    true,
+		focused:       true,
+		remoteTCP:     remoteTCP,
 	}
 }
 
@@ -147,8 +146,15 @@ func waitFrame(ch <-chan protocol.WatchFrame) tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyPressMsg, tea.MouseWheelMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		if m.flushPending {
+			m.refreshViewport()
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		m.rememberViewport()
 		m.width = msg.Width
 		m.height = msg.Height
 		m.resizeViewport()
@@ -162,6 +168,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.FocusMsg:
 		m.focused = true
+		m.acknowledgeActivity()
 		return m, nil
 
 	case tea.BlurMsg:
@@ -245,6 +252,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return attachDoneMsg{err}
 		})
 
+	case clipboardResultMsg:
+		return m.handleClipboardResult(msg)
+	case clipboardPasteMsg:
+		return m.handleClipboardPaste(msg)
+	case tea.PasteMsg:
+		return m.handleInputMessage(msg)
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 
@@ -261,7 +274,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleMouseRelease(msg)
 	}
 
-	return m, nil
+	return m.handleInputMessage(msg)
 }
 
 func (m *Model) applyFrame(frame protocol.WatchFrame) {
@@ -337,7 +350,7 @@ func (m *Model) ingestEvent(e protocol.Event, historical bool) {
 		return
 	}
 
-	evicted := m.logs.Append(LogEntry{
+	m.logs.Append(LogEntry{
 		Seq:       e.Seq,
 		Timestamp: e.Timestamp,
 		Process:   process,
@@ -345,337 +358,10 @@ func (m *Model) ingestEvent(e protocol.Event, historical bool) {
 		Kind:      kind,
 		State:     state,
 	})
-	for _, entry := range evicted {
-		m.pendingEvicted[tabAll]++
-		m.pendingEvicted[entry.Process]++
+	if !historical && !m.readingStream(process) {
+		m.unread[process] = 1
 	}
 
-	if process != "" && process != "system" {
-		if !historical && process != m.selected {
-			m.unread[process]++
-		}
-	}
-}
-
-func (m Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if m.overlay.kind != overlayNone {
-		return m.handleOverlayKey(msg)
-	}
-
-	switch {
-	case keypkg.Matches(msg, globalKeys.Quit):
-		m.openConfirmation(commandQuit, "", "Quit Overmind and stop all processes? [y/N]", false)
-		return m, nil
-	case keypkg.Matches(msg, globalKeys.Detach):
-		return m.detach()
-	case keypkg.Matches(msg, globalKeys.Help):
-		return m, m.openOverlay(overlayHelp)
-	case keypkg.Matches(msg, globalKeys.NextStream):
-		m.cycleTab(1)
-		m.refreshViewport()
-		return m, nil
-	case keypkg.Matches(msg, globalKeys.PreviousStream):
-		m.cycleTab(-1)
-		m.refreshViewport()
-		return m, nil
-	case keypkg.Matches(msg, globalKeys.ProcessSwitcher):
-		return m, m.openOverlay(overlayProcessSwitcher)
-	case keypkg.Matches(msg, globalKeys.Search):
-		return m, m.openOverlayMode(overlaySearch, false)
-	case keypkg.Matches(msg, globalKeys.Filter):
-		return m, m.openOverlayMode(overlaySearch, true)
-	case keypkg.Matches(msg, globalKeys.CommandPalette):
-		return m, m.openOverlay(overlayCommandPalette)
-	case keypkg.Matches(msg, workspaceKeys.Next):
-		m.navigateSearch(1)
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Previous):
-		m.navigateSearch(-1)
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Follow):
-		m.follow[m.selected] = true
-		m.unread[m.selected] = 0
-		m.refreshViewport()
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.FocusLogs):
-		m.focusLogs()
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.BlurLogs):
-		if m.selection.active() {
-			m.clearSelection()
-			return m, nil
-		}
-		if m.logsFocused {
-			m.logsFocused = false
-			return m, nil
-		}
-		if m.search.query != "" || m.search.filter {
-			m.search = searchState{}
-			m.refreshViewport()
-		}
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Yank), keypkg.Matches(msg, workspaceKeys.Copy):
-		if m.selection.active() {
-			return m.yankSelection()
-		}
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Visual):
-		if m.logsFocused {
-			m.beginVisualSelection(selectionVisual)
-			return m, nil
-		}
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.VisualLine):
-		if m.logsFocused {
-			m.beginVisualSelection(selectionVisualLine)
-			return m, nil
-		}
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Wrap):
-		m.toggleSoftWrap()
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Up):
-		if !m.logsFocused {
-			m.cycleTab(-1)
-			m.refreshViewport()
-			return m, nil
-		}
-		if m.selection.active() {
-			m.extendSelectionByLines(-1)
-			return m, nil
-		}
-		m.moveLogCursor(-1)
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Down):
-		if !m.logsFocused {
-			m.cycleTab(1)
-			m.refreshViewport()
-			return m, nil
-		}
-		if m.selection.active() {
-			m.extendSelectionByLines(1)
-			return m, nil
-		}
-		m.moveLogCursor(1)
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Left):
-		if m.selection.active() && m.selection.kind != selectionVisualLine {
-			m.extendSelectionByCols(-1)
-			return m, nil
-		}
-		if m.logsFocused && !m.softWrap {
-			m.viewport.ScrollLeft(6)
-		}
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Right):
-		if m.selection.active() && m.selection.kind != selectionVisualLine {
-			m.extendSelectionByCols(1)
-			return m, nil
-		}
-		if m.logsFocused && !m.softWrap {
-			m.viewport.ScrollRight(6)
-		}
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.PageUp):
-		if m.logsFocused {
-			if m.selection.active() {
-				m.extendSelectionByLines(-max(1, m.viewport.Height()/2))
-				return m, nil
-			}
-			m.moveLogCursor(-max(1, m.viewport.Height()/2))
-			return m, nil
-		}
-		m.follow[m.selected] = false
-		m.viewport.ScrollUp(m.viewport.Height() / 2)
-		m.scrollOffsets[m.selected] = m.viewport.YOffset()
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.PageDown):
-		if m.logsFocused {
-			if m.selection.active() {
-				m.extendSelectionByLines(max(1, m.viewport.Height()/2))
-				return m, nil
-			}
-			m.moveLogCursor(max(1, m.viewport.Height()/2))
-			return m, nil
-		}
-		m.follow[m.selected] = false
-		m.viewport.ScrollDown(m.viewport.Height() / 2)
-		m.resumeFollowIfAtBottom()
-		m.scrollOffsets[m.selected] = m.viewport.YOffset()
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Home):
-		if m.logsFocused {
-			if m.selection.active() {
-				m.extendSelectionToLine(0)
-				return m, nil
-			}
-			m.moveLogCursorTo(0)
-			return m, nil
-		}
-		m.follow[m.selected] = false
-		m.viewport.GotoTop()
-		m.scrollOffsets[m.selected] = m.viewport.YOffset()
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.End):
-		if m.logsFocused {
-			if m.selection.active() {
-				m.extendSelectionToLine(-1)
-				return m, nil
-			}
-			m.moveLogCursorTo(-1)
-			return m, nil
-		}
-		m.viewport.GotoBottom()
-		m.resumeFollowIfAtBottom()
-		m.scrollOffsets[m.selected] = m.viewport.YOffset()
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Restart):
-		return m.controlSelected(controlActionRestart)
-	case keypkg.Matches(msg, workspaceKeys.Stop):
-		process, ok := m.selectedProcess()
-		if !ok {
-			m.setStatus("stop disabled on All tab")
-			return m, nil
-		}
-		if !processCanStop(process.State) {
-			m.setStopUnavailableStatus(process.Name, process, true)
-			return m, nil
-		}
-		m.openConfirmation(commandStopSelected, m.selected, fmt.Sprintf("Stop %s? [y/N]", m.selected), false)
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Kill):
-		if _, ok := m.selectedProcess(); !ok {
-			m.setStatus("kill disabled on All tab")
-			return m, nil
-		}
-		m.openConfirmation(commandKillSelected, m.selected, fmt.Sprintf("Kill %s? [y/N]", m.selected), false)
-		return m, nil
-	case keypkg.Matches(msg, workspaceKeys.Attach):
-		return m.attachSelected()
-	}
-
-	return m, nil
-}
-
-func (m Model) handleMouseWheel(msg tea.MouseWheelMsg) (tea.Model, tea.Cmd) {
-	if m.overlay.kind != overlayNone {
-		return m, nil
-	}
-
-	const wheelDelta = 3
-	if m.logsFocused {
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			m.moveLogCursor(-wheelDelta)
-		case tea.MouseWheelDown:
-			m.moveLogCursor(wheelDelta)
-		}
-		return m, nil
-	}
-	switch msg.Button {
-	case tea.MouseWheelUp:
-		m.follow[m.selected] = false
-		m.viewport.ScrollUp(wheelDelta)
-	case tea.MouseWheelDown:
-		m.follow[m.selected] = false
-		m.viewport.ScrollDown(wheelDelta)
-		m.resumeFollowIfAtBottom()
-	}
-	m.scrollOffsets[m.selected] = m.viewport.YOffset()
-	return m, nil
-}
-
-func (m Model) handleMouseClick(msg tea.MouseClickMsg) (tea.Model, tea.Cmd) {
-	if msg.Button != tea.MouseLeft || m.overlay.kind != overlayNone ||
-		m.width < minWidth || m.height < minHeight {
-		return m, nil
-	}
-
-	if localX, localY, ok := screenToLogsLocal(m.width, m.height, msg.X, msg.Y); ok {
-		m.beginMouseSelection(localX, localY)
-		return m, nil
-	}
-
-	if m.width >= wideLayoutBreakpoint {
-		if msg.X < 0 || msg.X >= processListWidth {
-			return m, nil
-		}
-		m.clearSelection()
-		m.logsFocused = false
-		workspaceRow := msg.Y - 1
-		workspaceHeight := max(1, m.height-3)
-		switch {
-		case workspaceRow == 1:
-			m.selectTab(tabAll)
-		case workspaceRow >= 2:
-			processIndex := workspaceRow - 2
-			visibleProcesses := len(m.processes)
-			if len(m.processes)+2 > workspaceHeight {
-				visibleProcesses = max(0, workspaceHeight-3)
-			}
-			if processIndex < 0 || processIndex >= visibleProcesses {
-				return m, nil
-			}
-			m.selectTab(m.processes[processIndex].Name)
-		default:
-			return m, nil
-		}
-		m.refreshViewport()
-		return m, nil
-	}
-
-	if msg.Y != 1 || msg.X < 0 {
-		return m, nil
-	}
-	m.clearSelection()
-	m.logsFocused = false
-	x := 0
-	t := newTheme(m.darkBackground)
-	for _, id := range m.visibleCompactTabIDs() {
-		label := id
-		if id == tabAll {
-			label = "All"
-		}
-		width := ansi.StringWidth(m.tabLabel(t, id, label))
-		if msg.X >= x && msg.X < x+width {
-			m.selectTab(id)
-			m.refreshViewport()
-			return m, nil
-		}
-		x += width + 1
-	}
-	return m, nil
-}
-
-func (m Model) handleMouseMotion(msg tea.MouseMotionMsg) (tea.Model, tea.Cmd) {
-	if !m.selection.dragging || msg.Button != tea.MouseLeft || m.overlay.kind != overlayNone {
-		return m, nil
-	}
-	localX, localY, ok := screenToLogsLocal(m.width, m.height, msg.X, msg.Y)
-	if !ok {
-		return m, nil
-	}
-	m.updateMouseSelection(localX, localY)
-	return m, nil
-}
-
-func (m Model) handleMouseRelease(msg tea.MouseReleaseMsg) (tea.Model, tea.Cmd) {
-	if msg.Button != tea.MouseLeft || !m.selection.dragging {
-		return m, nil
-	}
-	if localX, localY, ok := screenToLogsLocal(m.width, m.height, msg.X, msg.Y); ok {
-		m.updateMouseSelection(localX, localY)
-	}
-	m.selection.dragging = false
-	if m.selection.anchor == m.selection.cursor {
-		// click without drag: keep line cursor, drop empty selection
-		m.cursorLines[m.selected] = m.selection.cursor.line
-		m.clearSelection()
-		m.refreshViewport()
-		return m, nil
-	}
-	m.refreshViewport()
-	return m, nil
 }
 
 func (m *Model) cycleTab(delta int) {
@@ -703,11 +389,11 @@ func (m *Model) tabOrder() []string {
 }
 
 func (m *Model) selectTab(name string) {
+	m.rememberViewport()
 	if m.viewportStream == m.selected {
 		m.scrollOffsets[m.selected] = m.viewport.YOffset()
 	}
 	m.selected = name
-	m.unread[name] = 0
 	if name != tabAll {
 		m.pushRecent(name)
 	}
@@ -728,160 +414,6 @@ func (m *Model) pushRecent(name string) {
 		out = out[:maxRecent]
 	}
 	m.recent = out
-}
-
-func (m *Model) resizeViewport() {
-	h := m.height - 3
-	w := m.width
-	if m.width >= wideLayoutBreakpoint {
-		w -= processListWidth + 1
-	} else {
-		h--
-	}
-	if h < 1 {
-		h = 1
-	}
-	if w < 1 {
-		w = 1
-	}
-	m.viewport.SetWidth(w)
-	m.viewport.SetHeight(h)
-}
-
-func (m *Model) refreshViewport() {
-	offset := m.scrollOffsets[m.selected]
-	if m.viewportStream == m.selected {
-		offset = m.viewport.YOffset()
-	}
-	m.refreshSearchMatches()
-	t := newTheme(m.darkBackground)
-	entries := m.visibleEntries()
-	lines := make([]string, 0, len(entries))
-	for lineIndex, entry := range entries {
-		text := entry.Text
-		if entry.Kind == LogEntryState {
-			text = t.stateEventMarker(entry.State)
-		}
-		if m.selected == tabAll {
-			process := sanitizeLine(entry.Process)
-			if process == "" {
-				process = "system"
-			}
-			if idx, ok := m.procIndex[process]; ok {
-				process = t.processName(process, m.processes[idx].Color)
-			}
-			lines = append(lines, fmt.Sprintf("%s | %s", process, text))
-		} else {
-			lines = append(lines, text)
-		}
-		if m.showTimestamps && !entry.Timestamp.IsZero() {
-			lines[len(lines)-1] = entry.Timestamp.Format("15:04:05.000") + " " + lines[len(lines)-1]
-		}
-		lines[len(lines)-1] = m.highlightSelectionLine(t, lines[len(lines)-1], lineIndex)
-		lines[len(lines)-1] = m.highlightCurrentLine(t, lines[len(lines)-1], lineIndex)
-		lines[len(lines)-1] = m.highlightSearchLine(t, lines[len(lines)-1], lineIndex)
-	}
-	m.viewport.SetContentLines(lines)
-	m.syncViewportCursorGutter(t)
-	if m.follow[m.selected] {
-		m.viewport.GotoBottom()
-		if len(entries) > 0 {
-			m.cursorLines[m.selected] = len(entries) - 1
-		}
-	} else {
-		m.viewport.SetYOffset(max(0, offset-m.pendingEvicted[m.selected]))
-		m.clampLogCursor(len(entries))
-		if m.logsFocused && len(entries) > 0 {
-			idx := m.cursorLines[m.selected]
-			m.viewport.EnsureVisible(idx, 0, m.viewport.Width())
-		}
-	}
-	m.scrollOffsets[m.selected] = m.viewport.YOffset()
-	m.viewportStream = m.selected
-	delete(m.pendingEvicted, m.selected)
-}
-
-func (m *Model) focusLogs() {
-	m.logsFocused = true
-	m.ensureLogCursor()
-	m.refreshViewport()
-}
-
-func (m *Model) ensureLogCursor() {
-	entries := m.visibleEntries()
-	if len(entries) == 0 {
-		m.cursorLines[m.selected] = -1
-		return
-	}
-	if m.cursorLines[m.selected] < 0 {
-		m.cursorLines[m.selected] = len(entries) - 1
-	}
-}
-
-func (m *Model) clampLogCursor(entryCount int) {
-	if entryCount == 0 {
-		m.cursorLines[m.selected] = -1
-		return
-	}
-	idx := m.cursorLines[m.selected]
-	if idx < 0 {
-		idx = entryCount - 1
-	}
-	if idx >= entryCount {
-		idx = entryCount - 1
-	}
-	m.cursorLines[m.selected] = idx
-}
-
-func (m *Model) moveLogCursor(delta int) {
-	entries := m.visibleEntries()
-	if len(entries) == 0 {
-		return
-	}
-	m.ensureLogCursor()
-	idx := m.cursorLines[m.selected] + delta
-	idx = max(0, min(idx, len(entries)-1))
-	m.cursorLines[m.selected] = idx
-	m.follow[m.selected] = false
-	m.resumeFollowIfAtBottom()
-	m.refreshViewport()
-	m.viewport.EnsureVisible(idx, 0, m.viewport.Width())
-	m.scrollOffsets[m.selected] = m.viewport.YOffset()
-}
-
-func (m *Model) moveLogCursorTo(index int) {
-	entries := m.visibleEntries()
-	if len(entries) == 0 {
-		return
-	}
-	if index < 0 {
-		index = len(entries) - 1
-	}
-	index = max(0, min(index, len(entries)-1))
-	m.cursorLines[m.selected] = index
-	m.follow[m.selected] = false
-	m.resumeFollowIfAtBottom()
-	m.refreshViewport()
-	m.viewport.EnsureVisible(index, 0, m.viewport.Width())
-	m.scrollOffsets[m.selected] = m.viewport.YOffset()
-}
-
-// resumeFollowIfAtBottom resumes follow and clears unread when the view is
-// pinned to the latest log content for the current stream.
-func (m *Model) resumeFollowIfAtBottom() {
-	if !m.atLogBottom() {
-		return
-	}
-	m.follow[m.selected] = true
-	m.unread[m.selected] = 0
-}
-
-func (m *Model) atLogBottom() bool {
-	if m.logsFocused {
-		entries := m.visibleEntries()
-		return len(entries) > 0 && m.cursorLines[m.selected] == len(entries)-1
-	}
-	return m.viewport.AtBottom()
 }
 
 func (m *Model) setStatus(s string) {

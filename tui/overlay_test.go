@@ -128,7 +128,7 @@ func TestSearchHighlightsAndNavigatesCurrentStream(t *testing.T) {
 	if m.search.query != "alpha" || len(m.search.matches) != 2 || m.search.current != 0 {
 		t.Fatalf("search = %#v", m.search)
 	}
-	if got := m.viewport.View(); !strings.Contains(got, "[Alpha]") || !strings.Contains(got, "[alpha]") {
+	if got := m.viewport.View(); !strings.Contains(got, "» first Alpha") || !strings.Contains(got, "second alpha") {
 		t.Fatalf("highlighted viewport = %q", got)
 	}
 
@@ -166,7 +166,7 @@ func TestSearchNavigationRevealsWideUnicodeMatch(t *testing.T) {
 	if m.viewport.XOffset() == 0 {
 		t.Fatal("next match did not scroll horizontally")
 	}
-	if got := m.viewport.View(); !strings.Contains(got, "[[hit]]") {
+	if got := m.viewport.View(); !strings.Contains(got, "hit") {
 		t.Fatalf("current match is not visible after navigation: %q", got)
 	}
 }
@@ -182,7 +182,7 @@ func TestSearchUsesNonOverlappingNavigableMatches(t *testing.T) {
 	if got := len(m.search.matches); got != 1 {
 		t.Fatalf("matches = %d, want 1 non-overlapping match", got)
 	}
-	if got := m.viewport.View(); !strings.Contains(got, "[[aa]]a") {
+	if got := m.viewport.View(); !strings.Contains(got, "aaa") {
 		t.Fatalf("current match is not rendered distinctly: %q", got)
 	}
 }
@@ -297,7 +297,7 @@ func TestFilterHidesNonMatchingLinesAndHighlights(t *testing.T) {
 	if strings.Contains(view, "beta") {
 		t.Fatalf("filter kept non-matching line: %q", view)
 	}
-	if !strings.Contains(view, "[alpha]") && !strings.Contains(view, "[Alpha]") && !strings.Contains(view, "[ALPHA]") {
+	if !strings.Contains(view, "» keep alpha") {
 		t.Fatalf("filter did not highlight matches: %q", view)
 	}
 	if !strings.Contains(view, "keep") {

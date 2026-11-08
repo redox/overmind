@@ -137,7 +137,7 @@ func (m Model) tabLabel(t theme, id, label string) string {
 	unread := m.unread[id]
 	if unread > 0 && id != m.selected {
 		segments = append(segments, styledSegment{
-			text:  fmt.Sprintf("(%d)", unread),
+			text:  " •",
 			style: t.unread,
 		})
 	}
@@ -183,7 +183,7 @@ func (m Model) renderStatusBar(t theme) string {
 	}
 	right := []styledSegment{follow}
 	if unread := m.totalUnread(); unread > 0 {
-		right = append(right, styledSegment{text: fmt.Sprintf(" · %d unread", unread), style: t.unread})
+		right = append(right, styledSegment{text: " · new logs", style: t.unread})
 	}
 	return renderStyledJoin(t.statusBar, left, right, m.width)
 }
@@ -228,8 +228,9 @@ const helpText = `Keys:
   PgUp/PgDn Home/End scroll and jump through logs
   Enter · Esc       focus logs · processes (clears search/filter)
   v · V             visual select · visual line select (logs focused)
-  y · ⌘C            yank selection to clipboard
-  mouse drag        select log text (then y / ⌘C to copy)
+  y · ⌘C*           copy selection to clipboard
+  mouse drag        select and copy log text on release
+  ⌘V* / Ctrl-V      paste into search, switcher, or command input
   w                 toggle line wrap
   p                 process switcher
   Ctrl-P            command palette
@@ -240,6 +241,10 @@ const helpText = `Keys:
   d                 detach UI (stack keeps running)
   q / Ctrl-C        quit stack (confirm; Ctrl-C again = yes)
   ? · Esc           help · close/cancel dialog
+
+* Cmd shortcuts work when forwarded by the terminal.
+  Drag copies automatically; y also copies a selection.
+  Use your terminal's Paste command in text inputs.
 
 Command palette:
   selected: restart, stop, kill, attach

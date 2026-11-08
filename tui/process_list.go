@@ -57,7 +57,7 @@ func (m Model) renderProcessRow(t theme, id, name string, process protocol.Proce
 	if id == tabAll {
 		if unread := m.totalUnread(); unread > 0 {
 			cues = append(cues, styledSegment{
-				text:  fmt.Sprintf("%d unread", unread),
+				text:  "new",
 				style: t.unread,
 			})
 		}
@@ -75,7 +75,7 @@ func (m Model) renderProcessRow(t theme, id, name string, process protocol.Proce
 		}
 		if unread := m.unread[id]; unread > 0 {
 			cues = append(cues, styledSegment{
-				text:  fmt.Sprintf("%d unread", unread),
+				text:  "new",
 				style: t.unread,
 			})
 		}

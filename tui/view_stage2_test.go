@@ -24,7 +24,7 @@ func TestWideViewRendersProcessSidebar(t *testing.T) {
 	indexProcesses(&m)
 
 	content := ansi.Strip(m.View().Content)
-	for _, want := range []string{"PROCESSES", "All", "web", "PID 101", "worker", "EXIT 7", "3 unread"} {
+	for _, want := range []string{"PROCESSES", "All", "web", "PID 101", "worker", "EXIT 7", "new"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("wide view missing %q:\n%s", want, content)
 		}
