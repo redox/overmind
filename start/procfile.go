@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"syscall"
 
-	"github.com/DarthSim/overmind/v2/utils"
+	"github.com/redox/overmind/v2/utils"
 )
 
 var procfileRe = regexp.MustCompile(`^([\w-]+):\s+(.+)$`)
