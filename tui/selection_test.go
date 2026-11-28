@@ -111,49 +111,35 @@ func TestScreenToLogsLocalCompact(t *testing.T) {
 	}
 }
 
-func TestViewportToLogPosNoWrap(t *testing.T) {
-	lines := []string{
-		"abcdefghij",
-		"klmnopqrst",
-		"uvwxyz",
-	}
-	pos, ok := viewportToLogPos(lines, viewportMapInput{
-		localX:       3,
-		localY:       1,
-		yOffset:      0,
-		xOffset:      0,
-		gutter:       1,
-		viewWidth:    20,
-		softWrap:     false,
-		contentWidth: 19,
-	})
-	if !ok {
-		t.Fatal("expected mapped position")
-	}
-	if pos.line != 1 || pos.col != 2 {
-		t.Fatalf("pos = %+v, want line=1 col=2", pos)
-	}
-}
-
-func TestViewportToLogPosSoftWrap(t *testing.T) {
-	line := strings.Repeat("a", 20)
-	lines := []string{line}
-	// content width 10 → two visual rows; second visual row starts at col 10
-	pos, ok := viewportToLogPos(lines, viewportMapInput{
-		localX:       2,
-		localY:       1,
-		yOffset:      0,
-		xOffset:      0,
-		gutter:       0,
-		viewWidth:    10,
-		softWrap:     true,
-		contentWidth: 10,
-	})
-	if !ok {
-		t.Fatal("expected mapped position")
-	}
-	if pos.line != 0 || pos.col != 12 {
-		t.Fatalf("pos = %+v, want line=0 col=12", pos)
+func TestMapLogsLocal(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	for _, tc := range []struct {
+		name          string
+		lines         []string
+		x, y          int
+		width, offset int
+		wrap          bool
+		want          logPos
+	}{
+		{name: "unwrapped", lines: []string{"abcdefghij", "klmnopqrst", "uvwxyz"}, x: 4, y: 1, width: 20, want: logPos{line: 1, col: 2}},
+		{name: "wrapped", lines: []string{strings.Repeat("a", 20)}, x: 4, y: 1, width: 12, wrap: true, want: logPos{line: 0, col: 12}},
+		{name: "wrapped grapheme", lines: []string{"e\u0301界👩‍💻x", "tail"}, x: 2, width: 5, offset: 1, wrap: true, want: logPos{line: 0, col: 3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := testModel()
+			m.selectTab("web")
+			m.viewport.SetWidth(tc.width)
+			m.viewport.SetHeight(2)
+			m.softWrap = tc.wrap
+			for _, text := range tc.lines {
+				m.logs.Append(LogEntry{Process: "web", Text: text})
+			}
+			m.refreshViewport()
+			m.viewport.SetYOffset(tc.offset)
+			if got, ok := m.mapLogsLocal(tc.x, tc.y); !ok || got != tc.want {
+				t.Fatalf("position = %+v, ok = %v, want %+v", got, ok, tc.want)
+			}
+		})
 	}
 }
 
@@ -186,15 +172,5 @@ func TestDisplayColumnMapsGraphemeStart(t *testing.T) {
 func TestScreenToLogsLocalRejectsBeyondRightEdge(t *testing.T) {
 	if _, _, ok := screenToLogsLocal(120, 24, 120, 5); ok {
 		t.Fatal("outside terminal accepted")
-	}
-}
-
-func TestViewportToLogPosWrappedGrapheme(t *testing.T) {
-	// Viewport slices terminal cells rather than wrapping at word boundaries.
-	pos, ok := viewportToLogPos([]string{"e\u0301界👩‍💻x", "tail"}, viewportMapInput{
-		localX: 1, localY: 0, yOffset: 1, gutter: 1, viewWidth: 4, contentWidth: 3, softWrap: true,
-	})
-	if !ok || pos != (logPos{line: 0, col: 3}) {
-		t.Fatalf("pos = %+v, ok = %v", pos, ok)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"time"
 
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/redox/overmind/v2/protocol"
@@ -17,15 +16,19 @@ const tabAll = ""
 const (
 	defaultLogMaxEntries = 10_000
 	defaultLogMaxBytes   = 8 << 20
-	logFlushInterval     = 16 * time.Millisecond
+	watchBatchInterval   = 50 * time.Millisecond
+	watchBatchLimit      = 512
 )
 
-type frameMsg protocol.WatchFrame
+type watchBatchMsg struct {
+	frames []protocol.WatchFrame
+	err    error
+}
+
 type controlResultMsg protocol.ControlResult
 type errMsg struct{ err error }
 type statusMsg string
 type reconnectMsg struct{}
-type flushLogsMsg struct{}
 type attachDoneMsg struct{ err error }
 type attachInfoMsg struct {
 	info ConnectionInfo
@@ -62,9 +65,8 @@ type Model struct {
 	unread   map[string]int
 	logs     *LogBuffer
 	lastSeq  uint64
-	viewport viewport.Model
+	viewport logViewport
 
-	flushPending   bool
 	renderedLogs   renderedLogView
 	logAnchors     map[string]logViewAnchor
 	scrollOffsets  map[string]int
@@ -89,7 +91,6 @@ type Model struct {
 // NewModel constructs a UI model. remoteTCP disables interactive attach.
 func NewModel(backend Backend, remoteTCP bool) Model {
 	ctx, cancel := context.WithCancel(context.Background())
-	vp := viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))
 	return Model{
 		backend:       backend,
 		ctx:           ctx,
@@ -101,7 +102,7 @@ func NewModel(backend Backend, remoteTCP bool) Model {
 		scrollOffsets: map[string]int{},
 		cursorLines:   map[string]int{},
 		procIndex:     map[string]int{},
-		viewport:      vp,
+		viewport:      logViewport{width: 80, height: 20},
 		overlay:       newOverlayState(),
 		connecting:    true,
 		focused:       true,
@@ -110,7 +111,7 @@ func NewModel(backend Backend, remoteTCP bool) Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return batchCmds(
+	return tea.Batch(
 		m.startWatch(0),
 		tea.RequestBackgroundColor,
 	)
@@ -131,27 +132,46 @@ func (m Model) startWatch(afterSeq uint64) tea.Cmd {
 			cancel()
 			return errMsg{fmt.Errorf("watch closed")}
 		}
+		if frame.Type == protocol.WatchFrameError {
+			cancel()
+			return errMsg{fmt.Errorf("error: %s", frame.Error)}
+		}
 		return watchStartedMsg{cancel: cancel, ch: ch, first: frame}
 	}
 }
 
-func waitFrame(ch <-chan protocol.WatchFrame) tea.Cmd {
+func waitWatchBatch(ch <-chan protocol.WatchFrame) tea.Cmd {
 	return func() tea.Msg {
-		frame, ok := <-ch
-		if !ok {
-			return errMsg{fmt.Errorf("disconnected")}
+		var batch watchBatchMsg
+		var deadline <-chan time.Time
+		for len(batch.frames) < watchBatchLimit {
+			select {
+			case frame, ok := <-ch:
+				if !ok {
+					batch.err = fmt.Errorf("disconnected")
+					return batch
+				}
+				if frame.Type == protocol.WatchFrameError {
+					batch.err = fmt.Errorf("error: %s", frame.Error)
+					return batch
+				}
+				batch.frames = append(batch.frames, frame)
+				if deadline == nil {
+					// Stay blocked when idle. Start a bounded collection window
+					// after the first frame so Bubble Tea draws once per batch.
+					timer := time.NewTimer(watchBatchInterval)
+					defer timer.Stop()
+					deadline = timer.C
+				}
+			case <-deadline:
+				return batch
+			}
 		}
-		return frameMsg(frame)
+		return batch
 	}
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg.(type) {
-	case tea.KeyPressMsg, tea.MouseWheelMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
-		if m.flushPending {
-			m.refreshViewport()
-		}
-	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.rememberViewport()
@@ -185,33 +205,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.connected = true
 		m.applyFrame(msg.first)
 		m.refreshViewport()
-		return m, waitFrame(msg.ch)
+		return m, waitWatchBatch(msg.ch)
 
-	case frameMsg:
-		frame := protocol.WatchFrame(msg)
-		if frame.Type == protocol.WatchFrameError {
-			m.connected = false
-			m.setStatus("error: " + frame.Error)
-			return m, m.scheduleReconnect()
+	case watchBatchMsg:
+		for _, frame := range msg.frames {
+			m.applyFrame(frame)
 		}
-		ch := m.watchCh
-		m.applyFrame(frame)
-		flushCmd := m.scheduleLogFlush()
-		if ch != nil {
-			return m, batchCmds(waitFrame(ch), flushCmd)
+		if len(msg.frames) > 0 {
+			m.refreshViewport()
 		}
-		return m, flushCmd
-
-	case flushLogsMsg:
-		m.flushPending = false
-		m.refreshViewport()
-		return m, nil
+		if msg.err != nil {
+			return m.watchFailed(msg.err)
+		}
+		return m, waitWatchBatch(m.watchCh)
 
 	case errMsg:
-		m.connected = false
-		m.connecting = false
-		m.setStatus(msg.err.Error())
-		return m, m.scheduleReconnect()
+		return m.watchFailed(msg.err)
 
 	case reconnectMsg:
 		if m.quitting || m.detached {
@@ -281,6 +290,7 @@ func (m *Model) applyFrame(frame protocol.WatchFrame) {
 	switch frame.Type {
 	case protocol.WatchFrameSnapshot:
 		if frame.Snapshot != nil {
+			m.renderedLogs.format = logLineFormat{} // Process colors may have changed.
 			m.title = frame.Snapshot.Title
 			m.processes = frame.Snapshot.Processes
 			m.procIndex = map[string]int{}
@@ -424,13 +434,10 @@ func (m *Model) setStatus(s string) {
 func (m *Model) toggleSoftWrap() {
 	m.softWrap = !m.softWrap
 	if m.softWrap {
-		// Reset before enabling SoftWrap; SetXOffset is a no-op while wrap is on.
-		m.viewport.SetXOffset(0)
 		m.setStatus("wrap on")
 	} else {
 		m.setStatus("wrap off")
 	}
-	m.viewport.SoftWrap = m.softWrap
 	m.refreshViewport()
 }
 
@@ -502,29 +509,14 @@ func (m Model) attachSelected() (tea.Model, tea.Cmd) {
 	}
 }
 
-func (m *Model) scheduleLogFlush() tea.Cmd {
-	if m.flushPending {
-		return nil
+func (m Model) watchFailed(err error) (tea.Model, tea.Cmd) {
+	if m.watchCancel != nil {
+		m.watchCancel()
+		m.watchCancel = nil
 	}
-	m.flushPending = true
-	return tea.Tick(logFlushInterval, func(time.Time) tea.Msg {
-		return flushLogsMsg{}
-	})
-}
-
-func batchCmds(cmds ...tea.Cmd) tea.Cmd {
-	nonNil := cmds[:0]
-	for _, cmd := range cmds {
-		if cmd != nil {
-			nonNil = append(nonNil, cmd)
-		}
-	}
-	switch len(nonNil) {
-	case 0:
-		return nil
-	case 1:
-		return nonNil[0]
-	default:
-		return tea.Batch(nonNil...)
-	}
+	m.watchCh = nil
+	m.connected = false
+	m.connecting = false
+	m.setStatus(err.Error())
+	return m, m.scheduleReconnect()
 }

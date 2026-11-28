@@ -15,7 +15,6 @@ func retentionModel() Model {
 	m.viewport.SetWidth(12)
 	m.viewport.SetHeight(1)
 	m.softWrap = true
-	m.viewport.SoftWrap = true
 	m.follow["web"] = false
 	for _, text := range []string{strings.Repeat("a", 30), strings.Repeat("b", 30), "target", "keep fourth", "keep fifth", "keep last"} {
 		m.logs.Append(LogEntry{Process: "web", Text: text})
@@ -34,8 +33,8 @@ func TestHiddenStreamRetainsAnchorAcrossLayoutAndEviction(t *testing.T) {
 	m.refreshViewport()
 	m.selectTab("web")
 	m.refreshViewport()
-	if !strings.Contains(m.viewport.View(), "target") {
-		t.Fatalf("lost anchor after resize: %q", m.viewport.View())
+	if !strings.Contains(m.workspaceContent(), "target") {
+		t.Fatalf("lost anchor after resize: %q", m.workspaceContent())
 	}
 }
 
@@ -48,8 +47,8 @@ func TestHiddenStreamRetainsAnchorAcrossFilterChanges(t *testing.T) {
 	m.ingestEvent(protocol.Event{Seq: 1, Type: protocol.EventTypeLog, Process: "worker", Log: &protocol.LogPayload{Line: "incoming retention event"}}, false)
 	m.selectTab("web")
 	m.refreshViewport()
-	if !strings.Contains(m.viewport.View(), "keep four") {
-		t.Fatalf("lost filtered anchor: %q", m.viewport.View())
+	if !strings.Contains(m.workspaceContent(), "keep four") {
+		t.Fatalf("lost filtered anchor: %q", m.workspaceContent())
 	}
 }
 
@@ -59,7 +58,6 @@ func TestMouseClickUsesDisplayedBatch(t *testing.T) {
 	m.follow["web"] = true
 	m.refreshViewport()
 	m.ingestEvent(protocol.Event{Seq: 1, Type: protocol.EventTypeLog, Process: "web", Log: &protocol.LogPayload{Line: "incoming retention event"}}, false)
-	m.flushPending = true
 	updated, _ := m.Update(tea.MouseClickMsg(tea.Mouse{X: processListWidth + 3, Y: 1, Button: tea.MouseLeft}))
 	m = updated.(Model)
 	entries := m.visibleEntries()
@@ -77,7 +75,6 @@ func TestMouseClickDoesNotSelectReplacementAfterEviction(t *testing.T) {
 	m.viewport.SetHeight(2)
 	m.refreshViewport()
 	m.ingestEvent(protocol.Event{Seq: 1, Type: protocol.EventTypeLog, Process: "web", Log: &protocol.LogPayload{Line: "replacement"}}, false)
-	m.flushPending = true
 	updated, _ := m.Update(tea.MouseClickMsg(tea.Mouse{X: processListWidth + 3, Y: 1, Button: tea.MouseLeft}))
 	m = updated.(Model)
 	if m.selection.active() {
@@ -108,8 +105,8 @@ func TestFollowingHighlightsNewTailInSameRefresh(t *testing.T) {
 	m.refreshViewport()
 	m.logs.Append(LogEntry{Process: "web", Text: "new tail"})
 	m.refreshViewport()
-	if !strings.Contains(m.viewport.View(), "> new tail") {
-		t.Fatalf("tail is not highlighted: %q", m.viewport.View())
+	if !strings.Contains(m.workspaceContent(), "> new tail") {
+		t.Fatalf("tail is not highlighted: %q", m.workspaceContent())
 	}
 }
 

@@ -3,15 +3,15 @@ package tui
 import (
 	"fmt"
 	"runtime"
+	"sort"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"charm.land/bubbles/v2/textinput"
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/rivo/uniseg"
 
 	"github.com/redox/overmind/v2/protocol"
 )
@@ -85,6 +85,7 @@ type searchState struct {
 	matches []searchMatch
 	current int
 	filter  bool
+	cache   searchCache
 }
 
 func (m Model) visibleEntries() []LogEntry {
@@ -100,45 +101,6 @@ func (m Model) visibleEntries() []LogEntry {
 		}
 	}
 	return filtered
-}
-
-func (m *Model) refreshSearchMatches() {
-	query := []rune(m.search.query)
-	for i, r := range query {
-		query[i] = unicode.ToLower(r)
-	}
-	m.search.matches = nil
-	if len(query) == 0 {
-		m.search.current = 0
-		return
-	}
-
-	entries := m.visibleEntries()
-	for line, entry := range entries {
-		value := []rune(stripANSI(m.plainEntryLine(entry)))
-		for start := 0; start+len(query) <= len(value); {
-			matched := true
-			for offset, want := range query {
-				if unicode.ToLower(value[start+offset]) != want {
-					matched = false
-					break
-				}
-			}
-			if matched {
-				m.search.matches = append(m.search.matches, searchMatch{
-					line: line, start: start, end: start + len(query),
-				})
-				start += len(query)
-				continue
-			}
-			start++
-		}
-	}
-	if len(m.search.matches) == 0 {
-		m.search.current = 0
-	} else if m.search.current >= len(m.search.matches) {
-		m.search.current = len(m.search.matches) - 1
-	}
 }
 
 func (m *Model) navigateSearch(delta int) {
@@ -267,69 +229,72 @@ func (m Model) highlightCurrentLine(t theme, line string, lineIndex int) string 
 	return t.lineHighlight.Render(plain)
 }
 
-func (m *Model) syncViewportCursorGutter(t theme) {
-	cursorIdx := -1
-	if m.logsFocused {
-		cursorIdx = m.cursorLines[m.selected]
+func (m *Model) logGutter(t theme, line int) string {
+	if t.noColor && m.selection.active() {
+		lo, hi := m.selection.lineRange()
+		if line >= lo && line <= hi {
+			return "│ "
+		}
 	}
-	matchLine := -1
-	if len(m.search.matches) > 0 && m.search.current < len(m.search.matches) {
-		matchLine = m.search.matches[m.search.current].line
+	if t.noColor && m.search.current < len(m.search.matches) && line == m.search.matches[m.search.current].line {
+		return "» "
 	}
-	selection := m.selection
-	m.viewport.LeftGutterFunc = func(ctx viewport.GutterContext) string {
-		if t.noColor && selection.active() {
-			lo, hi := selection.lineRange()
-			if ctx.Index >= lo && ctx.Index <= hi {
-				return "│ "
-			}
-		}
-		if t.noColor && ctx.Index == matchLine {
-			return "» "
-		}
-		if cursorIdx >= 0 && ctx.Index == cursorIdx {
-			if t.noColor {
-				return "> "
-			}
-			return t.lineHighlight.Render(" ")
-		}
+	if m.logsFocused && line == m.cursorLines[m.selected] {
 		if t.noColor {
-			return "  "
+			return "> "
 		}
-		return " "
+		return t.lineHighlight.Render(" ")
 	}
+	if t.noColor {
+		return "  "
+	}
+	return " "
+}
+
+type searchHighlight struct {
+	start, end int
+	current    bool
 }
 
 func (m Model) highlightSearchLine(t theme, line string, lineIndex int) string {
-	if m.search.query == "" {
+	if t.noColor || len(m.search.matches) == 0 {
 		return line
 	}
-	var matches []struct {
-		start   int
-		end     int
-		current bool
+	first := sort.Search(len(m.search.matches), func(i int) bool { return m.search.matches[i].line >= lineIndex })
+	if first == len(m.search.matches) || m.search.matches[first].line != lineIndex {
+		return line
 	}
-	for index, match := range m.search.matches {
-		if match.line == lineIndex {
-			matches = append(matches, struct {
-				start   int
-				end     int
-				current bool
-			}{match.start, match.end, index == m.search.current})
+
+	text := stripANSI(line)
+	plain := []rune(text)
+	graphemes := uniseg.NewGraphemes(text)
+	var highlights []searchHighlight
+	start, end := 0, 0
+	for i := first; i < len(m.search.matches) && m.search.matches[i].line == lineIndex; i++ {
+		match := m.search.matches[i]
+		if match.start < 0 || match.start >= match.end || match.end > len(plain) {
+			continue
+		}
+		for end <= match.start && graphemes.Next() {
+			start = end
+			end += utf8.RuneCountInString(graphemes.Str())
+		}
+		highlight := searchHighlight{start: start, current: i == m.search.current}
+		for end < match.end && graphemes.Next() {
+			start = end
+			end += utf8.RuneCountInString(graphemes.Str())
+		}
+		highlight.end = end
+		// Multiple matches can land in one grapheme. Keep its style intact.
+		if last := len(highlights) - 1; last >= 0 && highlights[last].end > highlight.start {
+			highlights[last].end = highlight.end
+			highlights[last].current = highlights[last].current || highlight.current
+		} else {
+			highlights = append(highlights, highlight)
 		}
 	}
-	if len(matches) == 0 {
-		return line
-	}
 
-	plain := []rune(stripANSI(line))
-	if t.noColor {
-		// Search decorations must not insert cells into selectable log text.
-		// The current match is indicated in the fixed-width gutter instead.
-		return line
-	}
-
-	return highlightANSIMatches(sanitizeLine(line), plain, matches, func(value string, current bool) string {
+	return highlightANSIMatches(sanitizeLine(line), plain, highlights, func(value string, current bool) string {
 		style := lipgloss.NewStyle().Underline(true)
 		if current {
 			style = t.selected
@@ -341,11 +306,7 @@ func (m Model) highlightSearchLine(t theme, line string, lineIndex int) string {
 func highlightANSIMatches(
 	line string,
 	plain []rune,
-	matches []struct {
-		start   int
-		end     int
-		current bool
-	},
+	matches []searchHighlight,
 	styleMatch func(value string, current bool) string,
 ) string {
 	var b strings.Builder
@@ -475,7 +436,6 @@ func (m *Model) openOverlayMode(kind overlayKind, asFilter bool) tea.Cmd {
 		}
 		m.overlay.input.SetValue(m.search.query)
 		m.overlay.input.CursorEnd()
-		m.refreshSearchMatches()
 		m.refreshViewport()
 	case overlayCommandPalette:
 		m.overlay.input.Placeholder = "command"
@@ -649,7 +609,6 @@ func (m Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.overlay.input, cmd = m.overlay.input.Update(msg)
 		if m.overlay.input.Value() != before {
 			m.search.query = m.overlay.input.Value()
-			m.refreshSearchMatches()
 			m.refreshViewport()
 		}
 		return m, cmd

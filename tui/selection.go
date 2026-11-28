@@ -156,59 +156,6 @@ func screenToLogsLocal(width, height, screenX, screenY int) (localX, localY int,
 	return screenX, workspaceY - 1, true
 }
 
-type viewportMapInput struct {
-	localX       int
-	localY       int
-	yOffset      int
-	xOffset      int
-	gutter       int
-	viewWidth    int
-	softWrap     bool
-	contentWidth int
-}
-
-func viewportToLogPos(lines []string, in viewportMapInput) (logPos, bool) {
-	if len(lines) == 0 || in.localY < 0 || in.contentWidth < 1 {
-		return logPos{}, false
-	}
-	contentX := in.localX - in.gutter + in.xOffset
-	if contentX < 0 {
-		contentX = 0
-	}
-
-	if !in.softWrap {
-		line := in.yOffset + in.localY
-		if line < 0 || line >= len(lines) {
-			return logPos{}, false
-		}
-		runes := []rune(ansi.Strip(lines[line]))
-		col := displayColToRuneIndex(runes, contentX)
-		return logPos{line: line, col: col}, true
-	}
-
-	visual := in.yOffset + in.localY
-	if visual < 0 {
-		return logPos{}, false
-	}
-	remaining := visual
-	for i, line := range lines {
-		plain := ansi.Strip(line)
-		width := max(1, ansi.StringWidth(plain))
-		height := (width + in.contentWidth - 1) / in.contentWidth
-		if height < 1 {
-			height = 1
-		}
-		if remaining < height {
-			colDisplay := remaining*in.contentWidth + contentX
-			runes := []rune(plain)
-			col := displayColToRuneIndex(runes, colDisplay)
-			return logPos{line: i, col: col}, true
-		}
-		remaining -= height
-	}
-	return logPos{}, false
-}
-
 // Columns are rune offsets at grapheme boundaries; terminal cells are not runes.
 func displayColToRuneIndex(runes []rune, displayCol int) int {
 	g := uniseg.NewGraphemes(string(runes))
@@ -369,31 +316,19 @@ func (m *Model) maybeAutoscrollSelection(localY int) {
 }
 
 func (m Model) mapLogsLocal(localX, localY int) (logPos, bool) {
-	entries := m.visibleEntries()
-	lines := make([]string, len(entries))
-	for i, entry := range entries {
-		lines[i] = ansi.Strip(m.plainEntryLine(entry))
+	v := m.viewport
+	if localY < 0 || m.renderedLogs.stream != m.selected {
+		return logPos{}, false
 	}
-	softWrap, contentWidth := m.softWrap, m.logContentWidth()
-	if m.renderedLogs.stream == m.selected && len(m.renderedLogs.entries) > 0 {
-		lines = m.renderedLogs.lines
-		softWrap = m.renderedLogs.wrap
-		contentWidth = m.renderedLogs.width
+	row := v.yOffset + localY
+	line := v.lineAt(row)
+	if line >= len(v.lines) {
+		return logPos{}, false
 	}
-	gutter := 1
-	if newTheme(m.darkBackground).noColor {
-		gutter = 2
-	}
-	return viewportToLogPos(lines, viewportMapInput{
-		localX:       localX,
-		localY:       localY,
-		yOffset:      m.viewport.YOffset(),
-		xOffset:      m.viewport.XOffset(),
-		gutter:       gutter,
-		viewWidth:    m.viewport.Width(),
-		softWrap:     softWrap,
-		contentWidth: contentWidth,
-	})
+	gutter := v.width - v.contentWidth
+	cell := max(0, localX-gutter+v.xOffset) + (row-v.lineStart(line))*v.contentWidth
+	runes := []rune(ansi.Strip(v.lines[line].text))
+	return logPos{line: line, col: displayColToRuneIndex(runes, cell)}, true
 }
 
 func (m *Model) extendSelectionByLines(delta int) {

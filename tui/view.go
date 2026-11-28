@@ -65,7 +65,7 @@ func (m Model) renderTopBar(t theme) string {
 }
 
 func (m Model) renderWorkspace(t theme, height int) string {
-	content := m.workspaceContent()
+	content := m.renderLogViewport(t)
 	if m.width >= wideLayoutBreakpoint {
 		sidebarWidth := processListWidth
 		logWidth := max(1, m.width-sidebarWidth-1)
@@ -83,10 +83,6 @@ func (m Model) renderWorkspace(t theme, height int) string {
 	logs := fitBlock(content, m.width, height-1)
 	base := tabs + "\n" + logs
 	return m.renderOverlay(t, base, m.width, height)
-}
-
-func (m Model) workspaceContent() string {
-	return m.viewport.View()
 }
 
 func (m Model) renderCompactTabs(t theme, width int) string {

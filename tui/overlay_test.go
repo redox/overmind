@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -128,7 +127,7 @@ func TestSearchHighlightsAndNavigatesCurrentStream(t *testing.T) {
 	if m.search.query != "alpha" || len(m.search.matches) != 2 || m.search.current != 0 {
 		t.Fatalf("search = %#v", m.search)
 	}
-	if got := m.viewport.View(); !strings.Contains(got, "» first Alpha") || !strings.Contains(got, "second alpha") {
+	if got := m.workspaceContent(); !strings.Contains(got, "» first Alpha") || !strings.Contains(got, "second alpha") {
 		t.Fatalf("highlighted viewport = %q", got)
 	}
 
@@ -166,7 +165,7 @@ func TestSearchNavigationRevealsWideUnicodeMatch(t *testing.T) {
 	if m.viewport.XOffset() == 0 {
 		t.Fatal("next match did not scroll horizontally")
 	}
-	if got := m.viewport.View(); !strings.Contains(got, "hit") {
+	if got := m.workspaceContent(); !strings.Contains(got, "hit") {
 		t.Fatalf("current match is not visible after navigation: %q", got)
 	}
 }
@@ -182,7 +181,7 @@ func TestSearchUsesNonOverlappingNavigableMatches(t *testing.T) {
 	if got := len(m.search.matches); got != 1 {
 		t.Fatalf("matches = %d, want 1 non-overlapping match", got)
 	}
-	if got := m.viewport.View(); !strings.Contains(got, "aaa") {
+	if got := m.workspaceContent(); !strings.Contains(got, "aaa") {
 		t.Fatalf("current match is not rendered distinctly: %q", got)
 	}
 }
@@ -213,7 +212,7 @@ const semanticLoggerLine = "2026-07-24 18:02:38.855937 \x1b[32mD\x1b[0m [97776:4
 
 func TestHighlightCurrentLineCoversSemanticLoggerLine(t *testing.T) {
 	m := Model{logsFocused: true, cursorLines: map[string]int{"app": 0}, selected: "app", width: 120, height: 24}
-	m.viewport = viewport.New(viewport.WithWidth(96), viewport.WithHeight(21))
+	m.viewport = logViewport{width: 96, height: 21}
 	got := m.highlightCurrentLine(theme{
 		lineHighlight: lipgloss.NewStyle().Background(lipgloss.Color("#173B4D")),
 	}, semanticLoggerLine, 0)
@@ -245,7 +244,7 @@ func TestSemanticLoggerLineHighlightInView(t *testing.T) {
 	m.logs.Append(LogEntry{Process: "app", Text: semanticLoggerLine})
 	m.refreshViewport()
 
-	view := m.viewport.View()
+	view := m.workspaceContent()
 	if !strings.Contains(view, "48;") {
 		t.Fatalf("viewport missing highlight background: %q", view)
 	}
@@ -293,7 +292,7 @@ func TestFilterHidesNonMatchingLinesAndHighlights(t *testing.T) {
 	if !m.search.filter || m.search.query != "alpha" {
 		t.Fatalf("search = %#v", m.search)
 	}
-	view := m.viewport.View()
+	view := m.workspaceContent()
 	if strings.Contains(view, "beta") {
 		t.Fatalf("filter kept non-matching line: %q", view)
 	}
@@ -314,7 +313,7 @@ func TestSearchAcceptClearsActiveFilter(t *testing.T) {
 	m.search.query = "alpha"
 	m.search.filter = true
 	m.refreshViewport()
-	if strings.Contains(m.viewport.View(), "beta") {
+	if strings.Contains(m.workspaceContent(), "beta") {
 		t.Fatal("precondition: filter should hide beta")
 	}
 
@@ -326,8 +325,8 @@ func TestSearchAcceptClearsActiveFilter(t *testing.T) {
 	if m.search.filter {
 		t.Fatal("accepting search left filter enabled")
 	}
-	if !strings.Contains(m.viewport.View(), "beta") {
-		t.Fatalf("search accept did not restore non-matching lines: %q", m.viewport.View())
+	if !strings.Contains(m.workspaceContent(), "beta") {
+		t.Fatalf("search accept did not restore non-matching lines: %q", m.workspaceContent())
 	}
 }
 
@@ -351,8 +350,8 @@ func TestEmptyAcceptClearsQueryAndFilter(t *testing.T) {
 	if m.search.query != "" || m.search.filter {
 		t.Fatalf("empty accept left search = %#v", m.search)
 	}
-	if !strings.Contains(m.viewport.View(), "beta") {
-		t.Fatalf("empty accept did not restore all lines: %q", m.viewport.View())
+	if !strings.Contains(m.workspaceContent(), "beta") {
+		t.Fatalf("empty accept did not restore all lines: %q", m.workspaceContent())
 	}
 }
 
@@ -376,8 +375,8 @@ func TestFilterEscapeRestoresPreviousState(t *testing.T) {
 	if m.search.query != "alpha" || !m.search.filter {
 		t.Fatalf("escape restored search = %#v", m.search)
 	}
-	if strings.Contains(m.viewport.View(), "beta") {
-		t.Fatalf("escape did not restore filtered view: %q", m.viewport.View())
+	if strings.Contains(m.workspaceContent(), "beta") {
+		t.Fatalf("escape did not restore filtered view: %q", m.workspaceContent())
 	}
 }
 

@@ -1,10 +1,5 @@
 package tui
 
-import (
-	"github.com/charmbracelet/x/ansi"
-	"strings"
-)
-
 func (m *Model) focusLogs() {
 	m.logsFocused = true
 	m.ensureLogCursor()
@@ -91,16 +86,10 @@ func (m *Model) resumeFollow() {
 }
 
 // ensureLogVisible translates logical log positions into visual viewport rows.
-// Unlike viewport.EnsureVisible, this also works when earlier lines wrap.
 func (m *Model) ensureLogVisible(line, start, end int) {
 	width := m.logContentWidth()
-	row := line
+	row := m.viewport.lineStart(line)
 	if m.softWrap {
-		row = 0
-		lines := strings.Split(m.viewport.GetContent(), "\n")
-		for i := 0; i < line && i < len(lines); i++ {
-			row += max(1, (ansi.StringWidth(lines[i])+width-1)/width)
-		}
 		row += start / width
 	} else if end > start {
 		if start < m.viewport.XOffset() {

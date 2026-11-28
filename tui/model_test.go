@@ -172,7 +172,7 @@ func TestMouseWheelScrollToBottomResumesFollowAndClearsUnread(t *testing.T) {
 	m.refreshViewport()
 	m.follow[tabAll] = false
 	m.unread[tabAll] = 4
-	m.viewport.GotoTop()
+	m.viewport.SetYOffset(0)
 	m.scrollOffsets[tabAll] = m.viewport.YOffset()
 
 	for !m.viewport.AtBottom() {
@@ -309,7 +309,7 @@ func TestHomeAndEndControlLogPosition(t *testing.T) {
 
 	updated, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyHome}))
 	m = updated.(Model)
-	if m.follow[tabAll] || !m.viewport.AtTop() {
+	if m.follow[tabAll] || m.viewport.YOffset() != 0 {
 		t.Fatalf("home follow=%t offset=%d", m.follow[tabAll], m.viewport.YOffset())
 	}
 
@@ -390,7 +390,7 @@ func TestEscInSidebarClearsSearchAndFilter(t *testing.T) {
 	m.search.query = "alpha"
 	m.search.filter = true
 	m.refreshViewport()
-	if strings.Contains(m.viewport.View(), "beta") {
+	if strings.Contains(m.workspaceContent(), "beta") {
 		t.Fatal("precondition: filter should hide beta")
 	}
 
@@ -403,8 +403,8 @@ func TestEscInSidebarClearsSearchAndFilter(t *testing.T) {
 	if m.search.query != "" || m.search.filter {
 		t.Fatalf("Esc did not clear search: %#v", m.search)
 	}
-	if !strings.Contains(m.viewport.View(), "beta") {
-		t.Fatalf("Esc did not restore unfiltered lines: %q", m.viewport.View())
+	if !strings.Contains(m.workspaceContent(), "beta") {
+		t.Fatalf("Esc did not restore unfiltered lines: %q", m.workspaceContent())
 	}
 }
 
@@ -471,7 +471,7 @@ func TestWrapToggleAndHorizontalPan(t *testing.T) {
 
 	updated, _ = m.Update(tea.KeyPressMsg(tea.Key{Text: "w"}))
 	m = updated.(Model)
-	if !m.softWrap || !m.viewport.SoftWrap {
+	if !m.softWrap {
 		t.Fatal("w should enable soft wrap")
 	}
 	if m.viewport.XOffset() != 0 {
@@ -490,7 +490,7 @@ func TestWrapToggleAndHorizontalPan(t *testing.T) {
 
 	updated, _ = m.Update(tea.KeyPressMsg(tea.Key{Text: "w"}))
 	m = updated.(Model)
-	if m.softWrap || m.viewport.SoftWrap {
+	if m.softWrap {
 		t.Fatal("w should disable soft wrap")
 	}
 	if m.status != "wrap off" {
@@ -635,14 +635,14 @@ func TestProcessViewSuppressesProcessPrefix(t *testing.T) {
 	}, false)
 
 	m.refreshViewport()
-	if got := m.viewport.View(); !strings.Contains(got, "web | hello") {
+	if got := m.workspaceContent(); !strings.Contains(got, "web | hello") {
 		t.Fatalf("all view = %q", got)
 	}
 
 	m.selected = "web"
 	m.follow["web"] = true
 	m.refreshViewport()
-	got := m.viewport.View()
+	got := m.workspaceContent()
 	if strings.Contains(got, "web |") || !strings.Contains(got, "hello") {
 		t.Fatalf("process view = %q", got)
 	}
@@ -670,13 +670,12 @@ func TestPausedViewportKeepsAnchorDuringEviction(t *testing.T) {
 		Process: "web",
 		Log:     &protocol.LogPayload{Line: "four"},
 	}, false)
-	updated, _ := m.Update(flushLogsMsg{})
-	m = updated.(Model)
+	m.refreshViewport()
 
 	if m.viewport.YOffset() != 0 {
 		t.Fatalf("offset = %d", m.viewport.YOffset())
 	}
-	if got := m.viewport.View(); !strings.Contains(got, "two") {
+	if got := m.workspaceContent(); !strings.Contains(got, "two") {
 		t.Fatalf("viewport = %q", got)
 	}
 	if m.follow[tabAll] {
@@ -715,7 +714,7 @@ func TestPausedViewportKeepsPerStreamAnchorDuringEviction(t *testing.T) {
 	m.selected = "web"
 	m.refreshViewport()
 	m.viewport.SetYOffset(2)
-	if got := m.viewport.View(); !strings.Contains(got, "web three") {
+	if got := m.workspaceContent(); !strings.Contains(got, "web three") {
 		t.Fatalf("initial viewport = %q", got)
 	}
 
@@ -727,62 +726,39 @@ func TestPausedViewportKeepsPerStreamAnchorDuringEviction(t *testing.T) {
 		Process: "worker",
 		Log:     &protocol.LogPayload{Line: "worker two"},
 	}, false)
-	updated, _ := m.Update(flushLogsMsg{})
-	m = updated.(Model)
+	m.refreshViewport()
 
 	m.selectTab("web")
 	m.refreshViewport()
 	if m.viewport.YOffset() != 1 {
 		t.Fatalf("web offset = %d, want 1", m.viewport.YOffset())
 	}
-	if got := m.viewport.View(); !strings.Contains(got, "web three") {
+	if got := m.workspaceContent(); !strings.Contains(got, "web three") {
 		t.Fatalf("restored viewport = %q", got)
 	}
 }
 
-func TestBurstFramesCoalesceViewportFlush(t *testing.T) {
+func TestWatchBurstRendersTogetherBeforeDisconnect(t *testing.T) {
 	m := testModel()
-	m.refreshViewport()
-
-	updated, firstCmd := m.Update(frameMsg(protocol.WatchFrame{
-		Type: protocol.WatchFrameEvent,
-		Event: &protocol.Event{
-			Seq:     1,
-			Type:    protocol.EventTypeLog,
-			Process: "web",
-			Log:     &protocol.LogPayload{Line: "one"},
-		},
-	}))
+	ch := make(chan protocol.WatchFrame, 2)
+	for i, line := range []string{"first line", "second line"} {
+		ch <- protocol.WatchFrame{
+			Type: protocol.WatchFrameEvent,
+			Event: &protocol.Event{
+				Seq: uint64(i + 1), Type: protocol.EventTypeLog,
+				Process: "web", Log: &protocol.LogPayload{Line: line},
+			},
+		}
+	}
+	close(ch)
+	updated, receive := m.Update(watchStartedMsg{ch: ch})
+	updated, reconnect := updated.Update(receive())
 	m = updated.(Model)
-	if firstCmd == nil || !m.flushPending {
-		t.Fatal("expected one scheduled flush")
+	if got := m.workspaceContent(); !strings.Contains(got, "first line") || !strings.Contains(got, "second line") {
+		t.Fatalf("both lines should appear together before reconnect: %q", got)
 	}
-	if strings.Contains(m.viewport.View(), "one") {
-		t.Fatal("viewport refreshed before flush")
-	}
-
-	updated, secondCmd := m.Update(frameMsg(protocol.WatchFrame{
-		Type: protocol.WatchFrameEvent,
-		Event: &protocol.Event{
-			Seq:     2,
-			Type:    protocol.EventTypeLog,
-			Process: "web",
-			Log:     &protocol.LogPayload{Line: "two"},
-		},
-	}))
-	m = updated.(Model)
-	if secondCmd != nil {
-		t.Fatal("expected burst to reuse scheduled flush")
-	}
-
-	updated, _ = m.Update(flushLogsMsg{})
-	m = updated.(Model)
-	if m.flushPending {
-		t.Fatal("expected flush to clear pending state")
-	}
-	got := m.viewport.View()
-	if !strings.Contains(got, "one") || !strings.Contains(got, "two") {
-		t.Fatalf("viewport = %q", got)
+	if m.connected || reconnect == nil || m.lastSeq != 2 {
+		t.Fatalf("connected=%t lastSeq=%d reconnect=%t", m.connected, m.lastSeq, reconnect != nil)
 	}
 }
 

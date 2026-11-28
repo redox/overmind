@@ -108,7 +108,7 @@ func TestHomeFromUnfocusedTailPauses(t *testing.T) {
 	m := navigationModel()
 	updated, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyHome}))
 	m = updated.(Model)
-	if m.follow[m.selected] || !m.viewport.AtTop() {
+	if m.follow[m.selected] || m.viewport.YOffset() != 0 {
 		t.Fatal("Home must pause at beginning independent of focus")
 	}
 }
@@ -121,14 +121,13 @@ func TestWrappedKeyboardCursorRevealsLogicalLine(t *testing.T) {
 	m.viewport.SetWidth(10)
 	m.viewport.SetHeight(3)
 	m.softWrap = true
-	m.viewport.SoftWrap = true
 	m.logs.Append(LogEntry{Process: "web", Text: "0123456789012345678901234567890123456789"})
 	m.logs.Append(LogEntry{Process: "web", Text: "target"})
 	m.logs.Append(LogEntry{Process: "web", Text: "last"})
 	m.refreshViewport()
 	m.moveLogCursorTo(1)
-	if !strings.Contains(ansi.Strip(m.viewport.View()), "target") {
-		t.Fatalf("cursor line not visible: %q", m.viewport.View())
+	if !strings.Contains(ansi.Strip(m.workspaceContent()), "target") {
+		t.Fatalf("cursor line not visible: %q", m.workspaceContent())
 	}
 }
 
@@ -138,7 +137,6 @@ func TestWrappedFilteredEvictionKeepsTopEntry(t *testing.T) {
 	m.follow["web"] = false
 	m.logs = NewLogBuffer(4, 0)
 	m.softWrap = true
-	m.viewport.SoftWrap = true
 	m.viewport.SetWidth(12)
 	m.viewport.SetHeight(1)
 	m.search = searchState{query: "keep", filter: true}
@@ -147,18 +145,18 @@ func TestWrappedFilteredEvictionKeepsTopEntry(t *testing.T) {
 	}
 	m.refreshViewport()
 	m.moveLogCursorTo(1)
-	if !strings.Contains(m.viewport.View(), "keep here") {
-		t.Fatalf("initial view %q", m.viewport.View())
+	if !strings.Contains(m.workspaceContent(), "keep here") {
+		t.Fatalf("initial view %q", m.workspaceContent())
 	}
 	m.ingestEvent(protocol.Event{Seq: 5, Type: protocol.EventTypeLog, Process: "web", Log: &protocol.LogPayload{Line: "new hidden"}}, false)
 	m.refreshViewport()
-	if !strings.Contains(m.viewport.View(), "keep here") {
-		t.Fatalf("eviction moved anchor: %q", m.viewport.View())
+	if !strings.Contains(m.workspaceContent(), "keep here") {
+		t.Fatalf("eviction moved anchor: %q", m.workspaceContent())
 	}
 	m.ingestEvent(protocol.Event{Seq: 6, Type: protocol.EventTypeLog, Process: "web", Log: &protocol.LogPayload{Line: "new hidden"}}, false)
 	m.refreshViewport()
-	if !strings.Contains(m.viewport.View(), "keep here") {
-		t.Fatalf("hidden eviction moved anchor: %q", m.viewport.View())
+	if !strings.Contains(m.workspaceContent(), "keep here") {
+		t.Fatalf("hidden eviction moved anchor: %q", m.workspaceContent())
 	}
 }
 
@@ -170,7 +168,6 @@ func TestCursorAtWrappedTailKeepsFollowPinned(t *testing.T) {
 	m.viewport.SetWidth(10)
 	m.viewport.SetHeight(2)
 	m.softWrap = true
-	m.viewport.SoftWrap = true
 	m.logs.Append(LogEntry{Process: "web", Text: "first"})
 	m.logs.Append(LogEntry{Process: "web", Text: strings.Repeat("tail", 20)})
 	m.refreshViewport()

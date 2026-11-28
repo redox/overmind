@@ -203,7 +203,7 @@ func selectionTestModel() Model {
 func TestMouseSelectionFocusKeepsGeometry(t *testing.T) {
 	m := selectionTestModel()
 	m.refreshViewport()
-	before := m.viewport.View()
+	before := m.workspaceContent()
 	pos, ok := m.mapLogsLocal(3, 0)
 	if !ok {
 		t.Fatal("map failed")
@@ -213,7 +213,7 @@ func TestMouseSelectionFocusKeepsGeometry(t *testing.T) {
 		t.Fatalf("anchor = %+v, original = %+v", m.selection.anchor, pos)
 	}
 	// Selection highlighting may change ANSI styling, but not visible cell positions.
-	if ansi.StringWidth(strings.Split(before, "\n")[0]) != ansi.StringWidth(strings.Split(m.viewport.View(), "\n")[0]) {
+	if ansi.StringWidth(strings.Split(before, "\n")[0]) != ansi.StringWidth(strings.Split(m.workspaceContent(), "\n")[0]) {
 		t.Fatal("focus changed viewport width")
 	}
 }
@@ -315,7 +315,6 @@ func TestVisualSelectionRevealsEndpoint(t *testing.T) {
 		m.viewport.SetWidth(10)
 		m.viewport.SetHeight(2)
 		m.softWrap = wrap
-		m.viewport.SoftWrap = wrap
 		m.logsFocused = true
 		m.refreshViewport()
 		m.beginVisualSelection(selectionVisual)
@@ -338,9 +337,9 @@ func TestOpeningOverlayClearsCachedSelection(t *testing.T) {
 	m.refreshViewport()
 	m.openOverlay(overlayHelp)
 	m.closeOverlay()
-	before := m.viewport.View()
+	before := m.workspaceContent()
 	m.refreshViewport()
-	if before != m.viewport.View() {
+	if before != m.workspaceContent() {
 		t.Fatal("overlay left stale selection rendering in viewport")
 	}
 }
@@ -350,8 +349,8 @@ func TestNoColorSelectionHasGutterCue(t *testing.T) {
 	m := selectionTestModel()
 	m.selection = logSelection{kind: selectionVisualLine}
 	m.refreshViewport()
-	if !strings.HasPrefix(m.viewport.View(), "│ alpha") {
-		t.Fatalf("missing selection range cue: %q", m.viewport.View())
+	if !strings.HasPrefix(m.workspaceContent(), "│ alpha") {
+		t.Fatalf("missing selection range cue: %q", m.workspaceContent())
 	}
 }
 

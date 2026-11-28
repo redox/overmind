@@ -1,15 +1,11 @@
 package tui
 
-import "github.com/charmbracelet/x/ansi"
-
 // Only the displayed stream retains a full snapshot. Inactive streams keep a
 // small identity-based anchor, independent of filtering and terminal geometry.
 type renderedLogView struct {
 	stream  string
 	entries []LogEntry
-	lines   []string
-	width   int
-	wrap    bool
+	format  logLineFormat
 }
 
 type logViewAnchor struct {
@@ -39,13 +35,6 @@ func nearestEntryIndex(entries []LogEntry, id uint64) int {
 	return max(0, len(entries)-1)
 }
 
-func lineRows(line string, width int, wrap bool) int {
-	if !wrap {
-		return 1
-	}
-	return max(1, (ansi.StringWidth(line)+width-1)/width)
-}
-
 // Capture using the previous frame's geometry, even when the next refresh is
 // caused by a resize, wrap toggle, filtering, or a batch of evictions.
 func (m *Model) rememberViewport() {
@@ -57,18 +46,10 @@ func (m *Model) rememberViewport() {
 		m.logAnchors = make(map[string]logViewAnchor)
 	}
 	row := m.viewport.YOffset()
-	index := 0
-	for index < len(view.lines)-1 {
-		height := lineRows(view.lines[index], view.width, view.wrap)
-		if row < height {
-			break
-		}
-		row -= height
-		index++
-	}
-	anchor := logViewAnchor{entryID: view.entries[index].retentionID}
-	if view.wrap {
-		anchor.cell = row * view.width
+	index := min(m.viewport.lineAt(row), len(view.entries)-1)
+	anchor := logViewAnchor{
+		entryID: view.entries[index].retentionID,
+		cell:    (row - m.viewport.lineStart(index)) * m.viewport.contentWidth,
 	}
 	cursor := m.cursorLines[view.stream]
 	if cursor >= 0 && cursor < len(view.entries) {
@@ -77,19 +58,15 @@ func (m *Model) rememberViewport() {
 	m.logAnchors[view.stream] = anchor
 }
 
-func (m Model) anchoredOffset(entries []LogEntry, lines []string, fallback int) int {
+func (m Model) anchoredOffset(entries []LogEntry, width, fallback int) int {
 	anchor, ok := m.logAnchors[m.selected]
 	if !ok || len(entries) == 0 {
 		return fallback
 	}
 	index := nearestEntryIndex(entries, anchor.entryID)
-	row := 0
-	width := m.logContentWidth()
-	for _, line := range lines[:index] {
-		row += lineRows(line, width, m.softWrap)
-	}
+	row := m.viewport.lineStart(index)
 	if m.softWrap && entries[index].retentionID == anchor.entryID {
-		row += min(anchor.cell/width, lineRows(lines[index], width, true)-1)
+		row += min(anchor.cell/width, m.viewport.lineStart(index+1)-row-1)
 	}
 	return row
 }

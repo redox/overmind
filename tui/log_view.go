@@ -1,9 +1,14 @@
 package tui
 
-import (
-	"fmt"
-	"strings"
-)
+import "github.com/charmbracelet/x/ansi"
+
+type logLineFormat struct {
+	buffer     *LogBuffer
+	stream     string
+	dark       bool
+	noColor    bool
+	timestamps bool
+}
 
 func (m *Model) resizeViewport() {
 	h := m.height - 3
@@ -29,55 +34,75 @@ func (m *Model) refreshViewport() {
 	if m.viewportStream == m.selected {
 		offset = m.viewport.YOffset()
 	}
-	m.refreshSearchMatches()
 	t := newTheme(m.darkBackground)
-	entries := m.visibleEntries()
+	entries := m.refreshSearchMatches()
 	m.restoreSelection(entries)
 	m.restoreCursor(entries)
 	if m.follow[m.selected] {
 		m.cursorLines[m.selected] = len(entries) - 1
 	}
-	lines := make([]string, 0, len(entries))
-	for lineIndex, entry := range entries {
-		text := entry.Text
-		if entry.Kind == LogEntryState {
-			text = t.stateEventMarker(entry.State)
-		}
-		if m.selected == tabAll {
-			process := sanitizeLine(entry.Process)
-			if process == "" {
-				process = "system"
-			}
-			if idx, ok := m.procIndex[process]; ok {
-				process = t.processName(process, m.processes[idx].Color)
-			}
-			lines = append(lines, fmt.Sprintf("%s | %s", process, text))
-		} else {
-			lines = append(lines, text)
-		}
-		if m.showTimestamps && !entry.Timestamp.IsZero() {
-			lines[len(lines)-1] = entry.Timestamp.Format("15:04:05.000") + " " + lines[len(lines)-1]
-		}
-		lines[len(lines)-1] = m.highlightSelectionLine(t, lines[len(lines)-1], lineIndex)
-		lines[len(lines)-1] = m.highlightCurrentLine(t, lines[len(lines)-1], lineIndex)
-		lines[len(lines)-1] = m.highlightSearchLine(t, lines[len(lines)-1], lineIndex)
-		// Bubbles clamps horizontal scrolling against the full viewport width,
-		// ignoring its gutter. Reserve that much trailing space so the final
-		// characters remain reachable. Wrapped content needs no padding.
-		if !m.softWrap {
-			lines[len(lines)-1] += strings.Repeat(" ", m.viewport.Width()-m.logContentWidth())
-		}
+	width := m.logContentWidth()
+	format := logLineFormat{
+		buffer: m.logs, stream: m.selected, dark: m.darkBackground,
+		noColor: t.noColor, timestamps: m.showTimestamps,
 	}
-	m.viewport.SetContentLines(lines)
-	m.syncViewportCursorGutter(t)
+	lines := m.formatLogLines(t, entries, format)
+	m.viewport.setLines(lines, width, m.softWrap)
 	if m.follow[m.selected] {
 		m.viewport.GotoBottom()
 	} else {
-		m.viewport.SetYOffset(max(0, m.anchoredOffset(entries, lines, offset)))
+		m.viewport.SetYOffset(max(0, m.anchoredOffset(entries, width, offset)))
 		m.clampLogCursor(len(entries))
 	}
 	m.scrollOffsets[m.selected] = m.viewport.YOffset()
 	m.viewportStream = m.selected
-	m.renderedLogs = renderedLogView{stream: m.selected, entries: entries, lines: lines, width: m.logContentWidth(), wrap: m.softWrap}
+	m.renderedLogs = renderedLogView{
+		stream: m.selected, entries: entries, format: format,
+	}
 	m.acknowledgeActivity()
+}
+
+func (m *Model) formatLogLines(t theme, entries []LogEntry, format logLineFormat) []logLine {
+	previous := m.renderedLogs
+	oldLines := m.viewport.lines
+	if previous.format != format {
+		previous = renderedLogView{}
+	}
+	lines := make([]logLine, len(entries))
+	oldIndex := 0
+	// Both snapshots are ordered by retention ID, even when a filter hides
+	// some entries. Reuse the overlap and format only entries new to the view.
+	for i, entry := range entries {
+		for oldIndex < len(previous.entries) && previous.entries[oldIndex].retentionID < entry.retentionID {
+			oldIndex++
+		}
+		if oldIndex < len(previous.entries) && previous.entries[oldIndex].retentionID == entry.retentionID {
+			lines[i] = oldLines[oldIndex]
+			continue
+		}
+		text := m.formatLogLine(t, entry)
+		lines[i] = logLine{text: text, cells: ansi.StringWidth(text)}
+	}
+	return lines
+}
+
+func (m *Model) formatLogLine(t theme, entry LogEntry) string {
+	text := entry.Text
+	if entry.Kind == LogEntryState {
+		text = t.stateEventMarker(entry.State)
+	}
+	if m.selected == tabAll {
+		process := sanitizeLine(entry.Process)
+		if process == "" {
+			process = "system"
+		}
+		if idx, ok := m.procIndex[process]; ok {
+			process = t.processName(process, m.processes[idx].Color)
+		}
+		text = process + " | " + text
+	}
+	if m.showTimestamps && !entry.Timestamp.IsZero() {
+		text = entry.Timestamp.Format("15:04:05.000") + " " + text
+	}
+	return text
 }

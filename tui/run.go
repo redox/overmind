@@ -30,7 +30,7 @@ func Run(network, socketPath string) error {
 
 	// Bubble Tea v2 enables mouse reporting through View.MouseMode. Model.View
 	// requests cell-motion mode so clicks and wheel events arrive in Update.
-	p := tea.NewProgram(m)
+	p := tea.NewProgram(m, tea.WithFPS(30))
 	final, err := p.Run()
 	if err != nil {
 		return err
